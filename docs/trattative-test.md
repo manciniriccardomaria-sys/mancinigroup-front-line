@@ -62,7 +62,9 @@ le chiamate dal calendario con i propri permessi operativi.
 
 ## Funzionamento
 
-Il + apre una finestra con codice fiscale, nome, cognome e data di nascita.
+Il + apre la scheda cliente. Per le proposte è preselezionata “Persona fisica”
+con codice fiscale, nome, cognome e data di nascita. Scegliendo “Persona giuridica”
+la scheda richiede partita IVA (11 cifre) e nome dell’azienda.
 Proposta e data italiana sono precompilate. Nelle trattative di Marina è
 preselezionata la fonte `005`. La fonte `043` è disponibile nel menu.
 Per Nicoletta, Riccardo e Valeria è preselezionata la loro unica fonte.
@@ -85,9 +87,10 @@ viene interrogato.
 Gli amministratori possono aggiornare l'elenco in **Importazioni → Anagrafica
 clienti**, caricando l'export “Tutti i clienti” in formato `.xlsx`. Il pannello
 mostra analisi, duplicati, anomalie, progresso, ultimo import e una ricerca
-CF/P.IVA sul dato effettivamente memorizzato. Le partite IVA sono conservate
-nell'archivio; la finestra delle proposte continua a richiedere il CF di una
-persona fisica.
+CF/P.IVA sul dato effettivamente memorizzato. La scheda proposta cerca la
+partita IVA nelle anagrafiche già salvate dal profilo e nell’anagrafica
+generale per le fonti assegnate. Le anagrafiche aziendali discordanti
+richiedono la verifica e la compilazione manuale del nome.
 
 L'import salva esclusivamente identificativo, nominativo, nascita, fonte,
 stato e provenienza della riga. Non importa i dati economici, le coperture,
@@ -103,7 +106,7 @@ proposte è disabilitato perché il numero corrisponde alle proposte registrate;
 OK e KO modificano solo l'esito, senza ridurre le attività svolte.
 L'esito può essere corretto o riportato a “In corso”.
 
-Il tab Trattative permette di filtrare cliente/CF, coppia codice e nome fonte,
+Il tab Trattative permette di filtrare cliente, CF o partita IVA, coppia codice e nome fonte,
 proposta, stato, intervallo della proposta, data di nascita e giorni trascorsi.
 I giorni sono calcolati per calendario e aggiornati anche a pagina aperta.
 

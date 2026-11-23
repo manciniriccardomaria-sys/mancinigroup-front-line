@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Handshake, Loader2, RotateCcw } from 'lucide-react';
 import { getItalyDate } from '../lib/utils';
 import {
-  daysSinceProposal, EMPTY_NEGOTIATION_FILTERS, filterNegotiations,
+  daysSinceProposal, EMPTY_NEGOTIATION_FILTERS, filterNegotiations, getNegotiationCustomerName,
   type Negotiation, type NegotiationFilters, type NegotiationStatus,
 } from '../negotiationModel';
 import { getNegotiationErrorMessage, setNegotiationStatus, subscribeToNegotiations } from '../negotiations';
@@ -49,8 +49,8 @@ export default function NegotiationsTab() {
       </div>
       <div className="bg-white border border-slate-200 rounded-xl p-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <label className="text-xs font-bold text-slate-600">Cliente o codice fiscale
-            <input value={filters.search} onChange={event => setFilter('search', event.target.value)} placeholder="Nome, cognome o CF" className={filterClass} />
+          <label className="text-xs font-bold text-slate-600">Cliente, codice fiscale o partita IVA
+            <input value={filters.search} onChange={event => setFilter('search', event.target.value)} placeholder="Nome, azienda, CF o P.IVA" className={filterClass} />
           </label>
           <label className="text-xs font-bold text-slate-600">Fonte
             <select value={filters.source} onChange={event => setFilter('source', event.target.value)} className={filterClass}><option value="">Tutte le fonti</option>{sources.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
@@ -88,21 +88,28 @@ export default function NegotiationsTab() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{['Fonte', 'Codice fiscale', 'Nome', 'Cognome', 'Data di nascita', 'Proposta', 'Data proposta', 'Giorni trascorsi', 'Stato', 'Esito'].map(label => <th key={label} scope="col" className="px-4 py-3 font-bold">{label}</th>)}</tr></thead>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{['Fonte', 'CF / Partita IVA', 'Nome / Azienda', 'Cognome', 'Data di nascita', 'Proposta', 'Data proposta', 'Giorni trascorsi', 'Stato', 'Esito'].map(label => <th key={label} scope="col" className="px-4 py-3 font-bold">{label}</th>)}</tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map(item => <tr key={item.id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-4"><span className="font-bold text-slate-700">{item.sourceCode}</span><span className="block text-xs text-slate-500">{item.sourceName}</span></td>
-                  <td className="px-4 py-4 font-mono text-xs whitespace-nowrap">{item.fiscalCode}</td>
-                  <td className="px-4 py-4">{item.firstName}</td><td className="px-4 py-4 font-semibold">{item.lastName}</td>
-                  <td className="px-4 py-4 whitespace-nowrap">{displayDate(item.birthDate)}</td><td className="px-4 py-4">{item.proposalLabel}</td>
+                  {item.identifierKind === 'company' ? <>
+                    <td className="px-4 py-4 font-mono text-xs whitespace-nowrap">{item.vatNumber}</td>
+                    <td colSpan={2} className="px-4 py-4 font-semibold">{item.companyName}</td>
+                    <td className="px-4 py-4">—</td>
+                  </> : <>
+                    <td className="px-4 py-4 font-mono text-xs whitespace-nowrap">{item.fiscalCode}</td>
+                    <td className="px-4 py-4">{item.firstName}</td><td className="px-4 py-4 font-semibold">{item.lastName}</td>
+                    <td className="px-4 py-4 whitespace-nowrap">{displayDate(item.birthDate)}</td>
+                  </>}
+                  <td className="px-4 py-4">{item.proposalLabel}</td>
                   <td className="px-4 py-4 whitespace-nowrap">{displayDate(item.proposalDate)}</td><td className="px-4 py-4 font-bold">{daysSinceProposal(item.proposalDate, today)}</td>
                   <td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap ${item.status === 'ok' ? 'bg-emerald-100 text-emerald-800' : item.status === 'ko' ? 'bg-red-100 text-red-700' : 'bg-blue-50 text-blue-700'}`}>{STATUS_LABELS[item.status]}</span></td>
                   <td className="px-4 py-4">
                     <div className="flex items-center gap-2">
-                      <button type="button" aria-label={`KO per ${item.firstName} ${item.lastName}`} aria-pressed={item.status === 'ko'} disabled={Boolean(updatingId) || Boolean(loadError) || item.status === 'ko'} onClick={() => updateStatus(item.id, 'ko')} className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-lg font-bold text-xs disabled:opacity-40">KO</button>
-                      <button type="button" aria-label={`OK per ${item.firstName} ${item.lastName}`} aria-pressed={item.status === 'ok'} disabled={Boolean(updatingId) || Boolean(loadError) || item.status === 'ok'} onClick={() => updateStatus(item.id, 'ok')} className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg font-bold text-xs disabled:opacity-40">OK</button>
+                      <button type="button" aria-label={`KO per ${getNegotiationCustomerName(item)}`} aria-pressed={item.status === 'ko'} disabled={Boolean(updatingId) || Boolean(loadError) || item.status === 'ko'} onClick={() => updateStatus(item.id, 'ko')} className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-lg font-bold text-xs disabled:opacity-40">KO</button>
+                      <button type="button" aria-label={`OK per ${getNegotiationCustomerName(item)}`} aria-pressed={item.status === 'ok'} disabled={Boolean(updatingId) || Boolean(loadError) || item.status === 'ok'} onClick={() => updateStatus(item.id, 'ok')} className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg font-bold text-xs disabled:opacity-40">OK</button>
                       {updatingId === item.id && <Loader2 size={16} className="animate-spin text-blue-700" />}
-                      {item.status !== 'open' && <button type="button" onClick={() => updateStatus(item.id, 'open')} disabled={Boolean(updatingId) || Boolean(loadError)} title="Riapri trattativa" aria-label={`Riapri trattativa per ${item.firstName} ${item.lastName}`} className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg disabled:opacity-40"><RotateCcw size={16} /></button>}
+                      {item.status !== 'open' && <button type="button" onClick={() => updateStatus(item.id, 'open')} disabled={Boolean(updatingId) || Boolean(loadError)} title="Riapri trattativa" aria-label={`Riapri trattativa per ${getNegotiationCustomerName(item)}`} className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg disabled:opacity-40"><RotateCcw size={16} /></button>}
                     </div>
                   </td>
                 </tr>)}

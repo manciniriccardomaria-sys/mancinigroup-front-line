@@ -5,20 +5,24 @@ import { getAuthorizedEmployee } from '../constants';
 import { auth } from '../firebase';
 import { SOURCE_DIRECTORY } from '../sourceDirectory';
 import type { ReportCategory } from '../reportCatalog';
-import { isValidFiscalCode, normalizeFiscalCode, validateCustomer, type CustomerDetails } from '../negotiationModel';
-import { createNegotiationId, findNegotiationCustomer, getNegotiationErrorMessage, saveNegotiation, saveVitarivDelivery } from '../negotiations';
+import { isValidFiscalCode, isValidVatNumber, normalizeFiscalCode, validateCustomer, type CompanyCustomer, type CustomerDetails, type PersonalCustomer } from '../negotiationModel';
+import { createNegotiationId, findNegotiationCompany, findNegotiationCustomer, getNegotiationErrorMessage, saveNegotiation, saveVitarivDelivery } from '../negotiations';
 
-const EMPTY_CUSTOMER: CustomerDetails = { fiscalCode: '', firstName: '', lastName: '', birthDate: '' };
+const EMPTY_PERSON: PersonalCustomer = { fiscalCode: '', firstName: '', lastName: '', birthDate: '' };
+const EMPTY_COMPANY: CompanyCustomer = { identifierKind: 'company', vatNumber: '', companyName: '' };
 const inputClass = 'w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600';
 
 export default function ProposalDialog({ category, onClose }: { category: ReportCategory; onClose: () => void }) {
   const isDelivery = category.id === 'vitarivConsegna';
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const fiscalCodeRef = useRef<HTMLInputElement>(null);
+  const identifierRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
   const [id] = useState(createNegotiationId);
   const [proposalDate] = useState(getItalyDate);
-  const [customer, setCustomer] = useState<CustomerDetails>(EMPTY_CUSTOMER);
+  const [customer, setCustomer] = useState<CustomerDetails>(EMPTY_PERSON);
+  const isCompany = customer.identifierKind === 'company';
+  const identifier = isCompany ? customer.vatNumber : customer.fiscalCode;
+  const identifierLabel = isCompany ? 'Partita IVA' : 'Codice fiscale';
   const employee = getAuthorizedEmployee(auth.currentUser?.email);
   const sources = SOURCE_DIRECTORY.filter(source => employee?.sourceCodes.includes(source.code));
   const defaultSourceCode = isDelivery ? undefined : employee?.defaultNegotiationSourceCode;
@@ -33,25 +37,30 @@ export default function ProposalDialog({ category, onClose }: { category: Report
   useEffect(() => {
     const dialog = dialogRef.current;
     dialog?.showModal();
-    fiscalCodeRef.current?.focus();
+    identifierRef.current?.focus();
     return () => dialog?.close();
   }, []);
 
   useEffect(() => {
-    if (!isValidFiscalCode(customer.fiscalCode)) return;
+    if (!(isCompany ? isValidVatNumber(identifier) : isValidFiscalCode(identifier))) return;
     let cancelled = false;
     setLookupStatus('searching');
     setLookupNote('');
     const timer = window.setTimeout(async () => {
       try {
-        const match = await findNegotiationCustomer(customer.fiscalCode);
+        const match = await (isCompany ? findNegotiationCompany(identifier) : findNegotiationCustomer(identifier));
         if (cancelled) return;
         if (match) {
-          setCustomer(previous => ({ ...previous, firstName: match.firstName, lastName: match.lastName, birthDate: match.birthDate }));
           setLookupStatus('found');
-          setLookupNote(match.notice || (match.needsNameReview
-            ? `Cliente trovato: ${match.originalName}. Verifica la separazione di nome e cognome${match.birthDate ? '.' : ' e completa la data di nascita.'}`
-            : `Anagrafica trovata e compilata. ${match.birthDate ? 'Puoi correggere i dati prima di salvare.' : 'Completa la data di nascita mancante.'}`));
+          if ('companyName' in match) {
+            setCustomer({ identifierKind: 'company', vatNumber: identifier, companyName: match.companyName });
+            setLookupNote(match.notice || 'Azienda trovata. Puoi correggere il nome prima di salvare.');
+          } else {
+            setCustomer({ fiscalCode: identifier, firstName: match.firstName, lastName: match.lastName, birthDate: match.birthDate });
+            setLookupNote(match.notice || (match.needsNameReview
+              ? `Cliente trovato: ${match.originalName}. Verifica la separazione di nome e cognome${match.birthDate ? '.' : ' e completa la data di nascita.'}`
+              : `Anagrafica trovata e compilata. ${match.birthDate ? 'Puoi correggere i dati prima di salvare.' : 'Completa la data di nascita mancante.'}`));
+          }
         } else {
           setLookupStatus('missing');
           setLookupNote('Cliente non trovato. Compila l’anagrafica del cliente.');
@@ -63,7 +72,16 @@ export default function ProposalDialog({ category, onClose }: { category: Report
       }
     }, 350);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [customer.fiscalCode, lookupAttempt]);
+  }, [identifier, isCompany, lookupAttempt]);
+
+  const changeIdentifier = (value: string, company: boolean) => {
+    const normalized = company ? value.replace(/\s+/g, '') : normalizeFiscalCode(value);
+    if (company === isCompany && normalized === identifier) return;
+    setCustomer(company ? { ...EMPTY_COMPANY, vatNumber: normalized } : { ...EMPTY_PERSON, fiscalCode: normalized });
+    setLookupStatus((company ? isValidVatNumber(normalized) : isValidFiscalCode(normalized)) ? 'searching' : 'idle');
+    setLookupNote('');
+    setError('');
+  };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -115,31 +133,38 @@ export default function ProposalDialog({ category, onClose }: { category: Report
               {sources.map(source => <option key={`${source.code}|${source.name}`} value={`${source.code}|${source.name}`}>{source.code} · {source.name}</option>)}
             </select>
           </label>
-          <label className="block text-sm font-semibold text-slate-700">Codice fiscale
-            <input ref={fiscalCodeRef} autoFocus required autoComplete="off" spellCheck={false} maxLength={16} value={customer.fiscalCode} placeholder="Inserisci il codice fiscale"
-              onChange={event => {
-                const fiscalCode = normalizeFiscalCode(event.target.value);
-                setCustomer({ ...EMPTY_CUSTOMER, fiscalCode });
-                setLookupStatus(isValidFiscalCode(fiscalCode) ? 'searching' : 'idle');
-                setLookupNote('');
-                setError('');
-              }} className={`${inputClass} mt-1 uppercase`} />
+          {!isDelivery && <label className="block text-sm font-semibold text-slate-700">Tipo di cliente
+            <select value={isCompany ? 'company' : 'person'} onChange={event => changeIdentifier('', event.target.value === 'company')} className={`${inputClass} mt-1`}>
+              <option value="person">Persona fisica</option>
+              <option value="company">Persona giuridica</option>
+            </select>
+          </label>}
+          <label className="block text-sm font-semibold text-slate-700">{identifierLabel}
+            <input ref={identifierRef} autoFocus required autoComplete="off" spellCheck={false} maxLength={isCompany ? undefined : 16}
+              inputMode={isCompany ? 'numeric' : undefined} value={identifier} placeholder={isCompany ? '11 cifre' : 'Inserisci il codice fiscale'}
+              onChange={event => changeIdentifier(event.target.value, isCompany)} className={`${inputClass} mt-1 uppercase`} />
           </label>
           <div aria-live="polite" className={`text-xs rounded-lg ${lookupStatus === 'found' ? 'text-blue-800 bg-blue-50 p-3' : lookupStatus === 'error' ? 'text-amber-800 bg-amber-50 p-3' : 'text-slate-500'}`}>
             {lookupStatus === 'searching' ? <span className="flex items-center gap-2"><Loader2 size={15} className="animate-spin" />Ricerca cliente nel database...</span> : lookupNote || 'L’anagrafica si compila automaticamente se il cliente è già presente.'}
             {lookupStatus === 'error' && <button type="button" onClick={() => setLookupAttempt(previous => previous + 1)} className="block mt-2 font-bold underline">Riprova ricerca</button>}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="text-sm font-semibold text-slate-700">Nome
-              <input required maxLength={99} disabled={lookupStatus === 'searching'} value={customer.firstName} onChange={event => setCustomer(previous => ({ ...previous, firstName: event.target.value }))} className={`${inputClass} mt-1`} />
+          {isCompany ? (
+            <label className="block text-sm font-semibold text-slate-700">Nome dell’azienda
+              <input required maxLength={249} disabled={lookupStatus === 'searching'} value={customer.companyName} onChange={event => setCustomer({ ...customer, companyName: event.target.value })} className={`${inputClass} mt-1`} />
             </label>
-            <label className="text-sm font-semibold text-slate-700">Cognome
-              <input required maxLength={99} disabled={lookupStatus === 'searching'} value={customer.lastName} onChange={event => setCustomer(previous => ({ ...previous, lastName: event.target.value }))} className={`${inputClass} mt-1`} />
+          ) : <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="text-sm font-semibold text-slate-700">Nome
+                <input required maxLength={99} disabled={lookupStatus === 'searching'} value={customer.firstName} onChange={event => setCustomer({ ...customer, firstName: event.target.value })} className={`${inputClass} mt-1`} />
+              </label>
+              <label className="text-sm font-semibold text-slate-700">Cognome
+                <input required maxLength={99} disabled={lookupStatus === 'searching'} value={customer.lastName} onChange={event => setCustomer({ ...customer, lastName: event.target.value })} className={`${inputClass} mt-1`} />
+              </label>
+            </div>
+            <label className="block text-sm font-semibold text-slate-700">Data di nascita
+              <input required type="date" max={getItalyDate()} disabled={lookupStatus === 'searching'} value={customer.birthDate} onChange={event => setCustomer({ ...customer, birthDate: event.target.value })} className={`${inputClass} mt-1`} />
             </label>
-          </div>
-          <label className="block text-sm font-semibold text-slate-700">Data di nascita
-            <input required type="date" max={getItalyDate()} disabled={lookupStatus === 'searching'} value={customer.birthDate} onChange={event => setCustomer(previous => ({ ...previous, birthDate: event.target.value }))} className={`${inputClass} mt-1`} />
-          </label>
+          </>}
           {error && <p role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">{error}</p>}
         </fieldset>
         <div className="flex flex-wrap justify-end gap-3 px-6 py-4 border-t border-slate-200 bg-slate-50">

@@ -8,6 +8,7 @@ async function loadModule(entryPoint, plugins = []) {
 }
 const model = await loadModule('src/negotiationModel.ts');
 const customer = { fiscalCode: 'RSSMRA80A01H501U', firstName: 'Mario', lastName: 'Rossi', birthDate: '1980-01-01' };
+const company = { identifierKind: 'company', vatNumber: '01234567897', companyName: 'Azienda di prova S.r.l.' };
 const marinaEmail = 'b.marinamancinigroup@gmail.com';
 const nicoleEmail = 'nicolemancinigroup@gmail.com';
 const riccardoEmail = 'manciniriccardo9@gmail.com';
@@ -32,6 +33,13 @@ test('customer validation rejects missing data, malformed CF and impossible or f
   assert.equal(model.normalizeFiscalCode(' rssmra80a01h501u '), customer.fiscalCode);
 });
 
+test('company proposals require an 11-digit VAT number and a company name', () => {
+  assert.equal(model.validateCustomer(company, '2026-10-20'), '');
+  for (const changes of [{ vatNumber: '1234567890' }, { vatNumber: customer.fiscalCode }, { companyName: ' ' }]) {
+    assert.notEqual(model.validateCustomer({ ...company, ...changes }, '2026-10-20'), '');
+  }
+});
+
 test('elapsed calendar days handle DST, leap years, today and future dates', () => {
   assert.equal(model.daysSinceProposal('2026-10-24', '2026-10-26'), 2);
   assert.equal(model.daysSinceProposal('2026-03-28', '2026-03-30'), 2);
@@ -54,6 +62,16 @@ test('filters combine customer, exact source pair, proposal, birth date, period,
   const filters = { ...model.EMPTY_NEGOTIATION_FILTERS, search: 'rossi mario', source: '000|MOLFETTA UMBERTO', categoryId: 'smeg', status: 'ok', dateFrom: '2026-10-10', dateTo: '2026-10-10', birthDate: customer.birthDate, minDays: '10', maxDays: '10' };
   assert.deepEqual(model.filterNegotiations([deal, { ...deal, id: 'b', sourceName: "DIRETTA D'AGENZIA" }], filters, '2026-10-20').map(item => item.id), ['a']);
   assert.equal(model.filterNegotiations([deal], { ...filters, minDays: '11' }, '2026-10-20').length, 0);
+});
+
+test('companies are searchable by name and VAT number and excluded by a birth-date filter', () => {
+  const common = { sourceCode: '098', sourceName: 'MANCINI RICCARDO MARIA', categoryId: 'smeg', proposalDate: '2026-10-10', status: 'open' };
+  const items = [{ ...common, ...customer, id: 'person' }, { ...common, ...company, id: 'company' }];
+  const find = filters => model.filterNegotiations(items, { ...model.EMPTY_NEGOTIATION_FILTERS, ...filters }, '2026-10-20').map(item => item.id);
+  assert.deepEqual(find({}), ['company', 'person']);
+  assert.deepEqual(find({ search: 'AZIENDA DI PROVA' }), ['company']);
+  assert.deepEqual(find({ search: company.vatNumber }), ['company']);
+  assert.deepEqual(find({ birthDate: customer.birthDate }), ['person']);
 });
 
 const firestoreMock = {
@@ -117,6 +135,37 @@ test('saving updates Riccardo’s operational report atomically and is idempoten
   assert.equal(globalThis.negotiationWrites[0].data.status, 'open');
   await service.saveNegotiation(proposal());
   assert.equal(globalThis.negotiationWrites.length, 3);
+});
+
+test('a company proposal saves only company details and increments the report once', async () => {
+  reset();
+  const input = { ...proposal(), customer: { ...customer, ...company, companyName: ` ${company.companyName} ` } };
+  await service.saveNegotiation(input);
+  await service.saveNegotiation(input);
+  assert.equal(globalThis.negotiationWrites.length, 3);
+  const saved = globalThis.negotiationStore['negotiation_test_deals/' + input.id];
+  assert.deepEqual([saved.identifierKind, saved.vatNumber, saved.companyName], Object.values(company));
+  for (const field of Object.keys(customer)) assert.equal(Object.hasOwn(saved, field), false);
+  assert.deepEqual(globalThis.negotiationStore['negotiation_test_customers/riccardo_' + company.vatNumber], {
+    ...company, ownerUid: 'riccardo', updatedAt: 'server-time',
+  });
+  assert.deepEqual(globalThis.negotiationStore['daily_reports/riccardo_' + getItalyDate()].values, { smeg: 1 });
+  assert.equal((await service.findNegotiationCompany(company.vatNumber)).companyName, company.companyName);
+  await assert.rejects(service.saveVitarivDelivery({ ...input, categoryId: 'vitarivConsegna' }), /persona fisica/);
+});
+
+test('company lookup uses the registry name and leaves conflicts for manual entry', async () => {
+  reset();
+  const path = 'customer_registry/' + company.vatNumber;
+  globalThis.negotiationStore[path] = { identifierKind: 'company', clientName: company.companyName };
+  assert.equal((await service.findNegotiationCompany(company.vatNumber)).companyName, company.companyName);
+  globalThis.negotiationStore[path].hasConflicts = true;
+  const conflict = await service.findNegotiationCompany(company.vatNumber);
+  assert.equal(conflict.companyName, '');
+  assert.match(conflict.notice, /più anagrafiche/);
+  globalThis.denyRegistryLookup = true;
+  assert.equal(await service.findNegotiationCompany(company.vatNumber), null);
+  assert.deepEqual(globalThis.negotiationReads, []);
 });
 
 test('a failed commit leaves no customer, deal or report increments', async () => {

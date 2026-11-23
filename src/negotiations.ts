@@ -9,7 +9,7 @@ import { SOURCE_DIRECTORY } from './sourceDirectory';
 import { CUSTOMER_REGISTRY_COLLECTION } from './customerRegistryModel';
 import { PILOT_REPORT_CATEGORIES } from './pilotReportCatalog';
 import {
-  customerMatchFromRecord, hasNegotiationsAccess, isCustomerActivityCategory, isProposalCategory, isValidFiscalCode,
+  customerMatchFromRecord, hasNegotiationsAccess, isCustomerActivityCategory, isProposalCategory, isValidFiscalCode, isValidVatNumber,
   NEGOTIATIONS_COLLECTION, NEGOTIATION_CUSTOMERS_COLLECTION, normalizeFiscalCode,
   VITARIV_DELIVERIES_COLLECTION, validateCustomer,
   type CustomerDetails, type CustomerMatch, type Negotiation, type NegotiationStatus,
@@ -27,19 +27,38 @@ export function createNegotiationId(): string {
   return `${user.uid}_${doc(collection(db, NEGOTIATIONS_COLLECTION)).id}`;
 }
 
+async function findCustomerRecord(uid: string, identifier: string) {
+  const saved = await getDoc(doc(db, NEGOTIATION_CUSTOMERS_COLLECTION, `${uid}_${identifier}`));
+  if (saved.exists()) return saved.data();
+  try {
+    const registry = await getDoc(doc(db, CUSTOMER_REGISTRY_COLLECTION, identifier));
+    return registry.data();
+  } catch (error) {
+    // The registry can deny reads for unknown IDs and IDs outside the employee's sources.
+    if (errorCode(error) !== 'permission-denied') throw error;
+    return undefined;
+  }
+}
+
+export async function findNegotiationCompany(vatNumber: string) {
+  const { user } = requireNegotiationsUser();
+  if (!isValidVatNumber(vatNumber)) return null;
+  const record = await findCustomerRecord(user.uid, vatNumber);
+  if (!record || record.identifierKind !== 'company') return null;
+  if (record.hasConflicts === true) return {
+    companyName: '',
+    notice: 'La partita IVA è associata a più anagrafiche. Verifica il cliente e inserisci il nome dell’azienda.',
+  };
+  const companyName = record.companyName ?? record.clientName;
+  return typeof companyName === 'string' && companyName.trim() ? { companyName: companyName.trim(), notice: '' } : null;
+}
+
 export async function findNegotiationCustomer(fiscalCode: string): Promise<CustomerMatch | null> {
   const { user, employee } = requireNegotiationsUser();
   const normalized = normalizeFiscalCode(fiscalCode);
   if (!isValidFiscalCode(normalized)) return null;
-  const saved = await getDoc(doc(db, NEGOTIATION_CUSTOMERS_COLLECTION, `${user.uid}_${normalized}`));
-  if (saved.exists()) return customerMatchFromRecord(saved.data());
-  try {
-    const registry = await getDoc(doc(db, CUSTOMER_REGISTRY_COLLECTION, normalized));
-    if (registry.exists()) return customerMatchFromRecord(registry.data());
-  } catch (error) {
-    // A source-scoped registry lookup can be denied for an unknown or out-of-source CF.
-    if (errorCode(error) !== 'permission-denied') throw error;
-  }
+  const record = await findCustomerRecord(user.uid, normalized);
+  if (record) return customerMatchFromRecord(record);
 
   const sourceFilter = where('sourceCode', 'in', employee.sourceCodes);
   const snapshots = await Promise.allSettled(['new_clients', 'call_tasks', 'expiration_records'].map(name =>
@@ -76,17 +95,23 @@ export async function saveNegotiation(input: CustomerActivityInput): Promise<voi
 
 export async function saveVitarivDelivery(input: CustomerActivityInput): Promise<void> {
   if (input.categoryId !== 'vitarivConsegna') throw new Error('Seleziona la consegna Vitariv.');
+  if (input.customer.identifierKind === 'company') throw new Error('Seleziona una persona fisica per la consegna Vitariv.');
   await saveCustomerActivity(input, true);
 }
 
 async function saveCustomerActivity(input: CustomerActivityInput, delivery: boolean): Promise<void> {
   const { user, employee } = requireNegotiationsUser();
   const today = getItalyDate();
-  const customer = {
-    ...input.customer,
-    fiscalCode: normalizeFiscalCode(input.customer.fiscalCode),
-    firstName: input.customer.firstName.trim(),
-    lastName: input.customer.lastName.trim(),
+  const details = input.customer;
+  const customer: CustomerDetails = details.identifierKind === 'company' ? {
+    identifierKind: 'company',
+    vatNumber: details.vatNumber.trim(),
+    companyName: details.companyName.trim(),
+  } : {
+    fiscalCode: normalizeFiscalCode(details.fiscalCode),
+    firstName: details.firstName.trim(),
+    lastName: details.lastName.trim(),
+    birthDate: details.birthDate,
   };
   const validation = validateCustomer(customer, today);
   if (validation) throw new Error(validation);
@@ -96,7 +121,8 @@ async function saveCustomerActivity(input: CustomerActivityInput, delivery: bool
   }
   const dealRef = doc(db, delivery ? VITARIV_DELIVERIES_COLLECTION : NEGOTIATIONS_COLLECTION, input.id);
   const reportRef = doc(db, DAILY_REPORTS_COLLECTION, `${user.uid}_${today}`);
-  const customerRef = doc(db, NEGOTIATION_CUSTOMERS_COLLECTION, `${user.uid}_${customer.fiscalCode}`);
+  const identifier = customer.identifierKind === 'company' ? customer.vatNumber : customer.fiscalCode;
+  const customerRef = doc(db, NEGOTIATION_CUSTOMERS_COLLECTION, `${user.uid}_${identifier}`);
 
   // A single commit links the activity, customer and counter. A retry uses the same ID.
   await runTransaction(db, async transaction => {

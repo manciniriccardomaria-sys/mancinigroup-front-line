@@ -80,18 +80,30 @@ service cloud.firestore {
         data.sourceCode in profile.sourceCodes && data.sourceName == profile.sourceName;
     }
 
-    function isValidNegotiationCustomer(data) {
-      return data.ownerUid == request.auth.uid &&
+    function isValidPersonalCustomer(data) {
+      return !data.keys().hasAny(['identifierKind', 'vatNumber', 'companyName']) &&
         data.fiscalCode is string && data.fiscalCode.matches('^[A-Z]{6}[0-9LMNPQRSTUV]{2}[ABCDEHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$') &&
         data.firstName is string && data.firstName.size() > 0 && data.firstName.size() < 100 &&
         data.lastName is string && data.lastName.size() > 0 && data.lastName.size() < 100 &&
-        data.birthDate is string && data.birthDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
-        data.updatedAt == request.time;
+        data.birthDate is string && data.birthDate.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidCompanyCustomer(data) {
+      return data.get('identifierKind', '') == 'company' &&
+        !data.keys().hasAny(['fiscalCode', 'firstName', 'lastName', 'birthDate']) &&
+        data.vatNumber is string && data.vatNumber.matches('^\\d{11}$') &&
+        data.companyName is string && data.companyName.size() < 250 && data.companyName.matches('(?s).*\\S.*');
+    }
+
+    function isValidNegotiationCustomer(data) {
+      return data.ownerUid == request.auth.uid && data.updatedAt == request.time &&
+        (isValidPersonalCustomer(data) || isValidCompanyCustomer(data));
     }
 
     function isValidNegotiation(data) {
       return data.keys().hasOnly([
           'ownerUid', 'ownerName', 'fiscalCode', 'firstName', 'lastName', 'birthDate',
+          'identifierKind', 'vatNumber', 'companyName',
           'sourceCode', 'sourceName', 'categoryId', 'proposalLabel', 'proposalDate',
           'status', 'createdAt', 'updatedAt'
         ]) && isValidNegotiationCustomer(data) &&
@@ -499,9 +511,11 @@ service cloud.firestore {
     match /negotiation_test_customers/{customerId} {
       allow get: if ownsNegotiationId(customerId);
       allow create, update: if ownsNegotiationId(customerId) &&
-        request.resource.data.keys().hasOnly(['ownerUid', 'fiscalCode', 'firstName', 'lastName', 'birthDate', 'updatedAt']) &&
+        request.resource.data.keys().hasOnly([
+          'ownerUid', 'fiscalCode', 'firstName', 'lastName', 'birthDate', 'identifierKind', 'vatNumber', 'companyName', 'updatedAt'
+        ]) &&
         isValidNegotiationCustomer(request.resource.data) &&
-        customerId == request.auth.uid + '_' + request.resource.data.fiscalCode;
+        customerId == request.auth.uid + '_' + request.resource.data.get('vatNumber', request.resource.data.get('fiscalCode', ''));
     }
 
     match /negotiation_test_deals/{dealId} {
@@ -583,7 +597,7 @@ service cloud.firestore {
     }
 
     match /customer_registry/{identifier} {
-      allow get: if isAdmin() || (identifier.matches('^[A-Z0-9]{16}$') &&
+      allow get: if isAdmin() || (identifier.matches('^([A-Z0-9]{16}|\\d{11})$') &&
         hasNegotiationsAccess() && resource.data.sourceCodes.hasAny(negotiationProfile().sourceCodes));
       allow list: if isAdmin();
       allow create, update: if isAdmin() &&

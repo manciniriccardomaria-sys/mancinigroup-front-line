@@ -25,13 +25,20 @@ export function isCustomerActivityCategory(categoryId: string): boolean {
 }
 
 export type NegotiationStatus = 'open' | 'ko' | 'ok';
-export type CustomerDetails = {
+export type PersonalCustomer = {
+  identifierKind?: 'person';
   fiscalCode: string;
   firstName: string;
   lastName: string;
   birthDate: string;
 };
-export type CustomerMatch = CustomerDetails & {
+export type CompanyCustomer = {
+  identifierKind: 'company';
+  vatNumber: string;
+  companyName: string;
+};
+export type CustomerDetails = PersonalCustomer | CompanyCustomer;
+export type CustomerMatch = PersonalCustomer & {
   needsNameReview: boolean;
   originalName: string;
   notice?: string;
@@ -59,11 +66,20 @@ export function isValidFiscalCode(value: string): boolean {
   return /^[A-Z]{6}[0-9LMNPQRSTUV]{2}[ABCDEHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$/.test(value);
 }
 
+export function isValidVatNumber(value: string): boolean {
+  return /^\d{11}$/.test(value);
+}
+
 export function isCalendarDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && isValid(parseISO(value));
 }
 
 export function validateCustomer(customer: CustomerDetails, today: string): string {
+  if (customer.identifierKind === 'company') {
+    if (!isValidVatNumber(customer.vatNumber)) return 'Inserisci una partita IVA di 11 cifre.';
+    if (!customer.companyName.trim() || customer.companyName.trim().length >= 250) return 'Inserisci il nome dell’azienda (fino a 249 caratteri).';
+    return '';
+  }
   if (!isValidFiscalCode(normalizeFiscalCode(customer.fiscalCode))) return 'Inserisci un codice fiscale di 16 caratteri valido.';
   if (!customer.firstName.trim() || !customer.lastName.trim()) return 'Inserisci nome e cognome del cliente.';
   if (customer.firstName.trim().length > 99 || customer.lastName.trim().length > 99) return 'Nome e cognome devono contenere meno di 100 caratteri.';
@@ -114,18 +130,26 @@ export const EMPTY_NEGOTIATION_FILTERS: NegotiationFilters = {
   search: '', source: '', categoryId: '', status: 'all', dateFrom: '', dateTo: '', birthDate: '', minDays: '', maxDays: '',
 };
 
+export function getNegotiationCustomerName(customer: CustomerDetails): string {
+  return customer.identifierKind === 'company' ? customer.companyName : `${customer.firstName} ${customer.lastName}`;
+}
+
 export function filterNegotiations(items: Negotiation[], filters: NegotiationFilters, today: string): Negotiation[] {
   const search = filters.search.trim().toLocaleLowerCase('it');
   return items.filter(item => {
     const days = daysSinceProposal(item.proposalDate, today);
-    return (!search || `${item.firstName} ${item.lastName} ${item.lastName} ${item.firstName} ${item.fiscalCode}`.toLocaleLowerCase('it').includes(search)) &&
+    const customer = item.identifierKind === 'company'
+      ? `${item.companyName} ${item.vatNumber}`
+      : `${getNegotiationCustomerName(item)} ${item.lastName} ${item.firstName} ${item.fiscalCode}`;
+    return (!search || customer.toLocaleLowerCase('it').includes(search)) &&
       (!filters.source || `${item.sourceCode}|${item.sourceName}` === filters.source) &&
       (!filters.categoryId || item.categoryId === filters.categoryId) &&
       (filters.status === 'all' || item.status === filters.status) &&
       (!filters.dateFrom || item.proposalDate >= filters.dateFrom) &&
       (!filters.dateTo || item.proposalDate <= filters.dateTo) &&
-      (!filters.birthDate || item.birthDate === filters.birthDate) &&
+      (!filters.birthDate || (item.identifierKind !== 'company' && item.birthDate === filters.birthDate)) &&
       (filters.minDays === '' || days >= Number(filters.minDays)) &&
       (filters.maxDays === '' || days <= Number(filters.maxDays));
-  }).sort((a, b) => b.proposalDate.localeCompare(a.proposalDate) || a.lastName.localeCompare(b.lastName, 'it'));
+  }).sort((a, b) => b.proposalDate.localeCompare(a.proposalDate) ||
+    (a.identifierKind === 'company' ? a.companyName : a.lastName).localeCompare(b.identifierKind === 'company' ? b.companyName : b.lastName, 'it'));
 }
