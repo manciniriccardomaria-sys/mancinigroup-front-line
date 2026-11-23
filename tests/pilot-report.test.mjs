@@ -13,7 +13,7 @@ test('the detailed report has exactly four sections, unique counters and all agr
   assert.deepEqual(catalog.PILOT_REPORT_SECTIONS.map(section => section.title), ['Ricezione', 'Promozione', 'Emissione', 'Terzi']);
   const ids = catalog.PILOT_REPORT_CATEGORIES.map(category => category.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(ids.length, 31);
+  assert.equal(ids.length, 34);
   for (const retired of ['prevRetailSe', 'emissRetailSe', 'prevRetailTerzi', 'winbackMag25', 'scegliAllianzGen26']) assert.equal(ids.includes(retired), false);
   const promotion = catalog.PILOT_REPORT_SECTIONS[1].categories.map(category => category.id);
   for (const id of ['vitarivConsegna', 'scegliAllianzConsegna', 'recensioni']) assert.equal(promotion.includes(id), true);
@@ -27,8 +27,11 @@ test('the detailed report has exactly four sections, unique counters and all agr
   assert.equal(protectionIssuance.label, 'Protection');
   assert.equal(protectionIssuance.activity, 'Contratti emessi');
   const thirdParty = catalog.PILOT_REPORT_SECTIONS.find(section => section.id === 'thirdParty');
-  assert.deepEqual(thirdParty.categories.slice(-2).map(({ id, label }) => [id, label]), [
+  assert.deepEqual(thirdParty.categories.slice(5).map(({ id, label }) => [id, label]), [
     ['sinistriMotorTerzi', 'Sinistri Motor'], ['sinistriRetailTerzi', 'Sinistri Retail'],
+    ['9h0aZqIsXe1wQWGI0rg4', 'Incassi Broker'],
+    ['G0V9EpSuekOj8ndBr10p', 'Emissione Motor'],
+    ['HTrbwYWdDHBk7ajDrxFn', 'Emissione Retail'],
   ]);
 });
 

@@ -59,7 +59,7 @@ export const PILOT_REPORT_SECTIONS = [
     ],
   },
   {
-    id: 'thirdParty', title: 'Terzi', description: 'Preventivi e sinistri per terzi',
+    id: 'thirdParty', title: 'Terzi', description: 'Preventivi, sinistri, incassi ed emissioni per terzi',
     color: 'border-t-amber-500', iconKey: 'car-front' as ReportIconId,
     categories: [
       item('prevMotorTerzi', 'Motor', 'Preventivi per terzi', 'car'),
@@ -69,6 +69,10 @@ export const PILOT_REPORT_SECTIONS = [
       item('prevUltraImpresaTerzi', 'ULTRA Impresa', 'Preventivi per terzi', 'briefcase'),
       item('sinistriMotorTerzi', 'Sinistri Motor', 'Aperture per terzi', 'shield-alert'),
       item('sinistriRetailTerzi', 'Sinistri Retail', 'Aperture per terzi', 'shield-check'),
+      // Reuse the configured broker and collaborator category IDs for existing reports and objectives.
+      item('9h0aZqIsXe1wQWGI0rg4', 'Incassi Broker', 'Operazioni di incasso', 'banknote'),
+      item('G0V9EpSuekOj8ndBr10p', 'Emissione Motor', 'Contratti emessi', 'car'),
+      item('HTrbwYWdDHBk7ajDrxFn', 'Emissione Retail', 'Contratti emessi', 'shopping-bag'),
     ],
   },
 ];

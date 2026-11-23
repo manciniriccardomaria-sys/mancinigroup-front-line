@@ -223,6 +223,27 @@ test('third-party Motor and Retail claims have independent counters from recepti
   });
 });
 
+test('third-party broker receipts and issuances reuse their configured report counters', async () => {
+  reset();
+  const reportPath = 'daily_reports/riccardo_' + getItalyDate();
+  const brokerReceipts = '9h0aZqIsXe1wQWGI0rg4';
+  const motorIssuances = 'G0V9EpSuekOj8ndBr10p';
+  const retailIssuances = 'HTrbwYWdDHBk7ajDrxFn';
+  globalThis.negotiationStore[reportPath] = {
+    values: {
+      incassi: 5, emissMotorSe: 4, emissRetailSe: 3,
+      [brokerReceipts]: 2, [motorIssuances]: 1,
+    },
+  };
+  await service.adjustDetailedReportCount(brokerReceipts, 1);
+  await service.adjustDetailedReportCount(motorIssuances, -1);
+  await service.adjustDetailedReportCount(retailIssuances, 1);
+  assert.deepEqual(globalThis.negotiationStore[reportPath].values, {
+    incassi: 5, emissMotorSe: 4, emissRetailSe: 3,
+    [brokerReceipts]: 3, [motorIssuances]: 0, [retailIssuances]: 1,
+  });
+});
+
 test('Vitariv saves customer details and a delivery atomically without opening a negotiation; retries do not duplicate', async () => {
   reset();
   globalThis.negotiationStore['daily_reports/riccardo_' + getItalyDate()] = { values: { vitarivConsegna: 2, winbackMag25: 4 } };
