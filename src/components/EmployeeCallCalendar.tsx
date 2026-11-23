@@ -68,6 +68,7 @@ import { subscribeToCallTasksBySourceCodes } from '../callTaskSubscriptions';
 import { matchesWinbackCalendarGroup, WINBACK_CALENDAR_GROUPS, type WinbackCalendarGroup } from '../winbackCalendar';
 
 type SourceMode = 'mine' | 'help';
+type TodayFilter = WinbackCalendarGroup | 'allOverdue';
 
 const CLIENT_LISTS = [
   { id: 'recovered', title: 'Clienti ripresi', Icon: CheckCircle2, color: 'text-emerald-700', border: 'border-emerald-200', background: 'bg-emerald-50', hover: 'hover:bg-emerald-100' },
@@ -90,12 +91,12 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
   const [selectedCategories, setSelectedCategories] = useState<CallCategorySelection[]>(
     () => initialWinbackGroup ? ['winback'] : [],
   );
-  const [winbackGroup, setWinbackGroup] = useState(initialWinbackGroup);
-  const [savingTaskId, setSavingTaskId] = useState('');
-  const [callbackTaskId, setCallbackTaskId] = useState('');
-  const [callbackDate, setCallbackDate] = useState('');
+  const [todayFilter, setTodayFilter] = useState<TodayFilter | undefined>(initialWinbackGroup);
+  const [saving, setSaving] = useState(false);
+  const [callback, setCallback] = useState<{ taskId: string; date: string } | null>(null);
   const [openClientList, setOpenClientList] = useState<ClientList | null>(null);
   const [calendarTargetId, setCalendarTargetId] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
 
   const employee = getAuthorizedEmployee(auth.currentUser?.email);
@@ -105,7 +106,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
   const currentEmail = auth.currentUser?.email || '';
   const currentName = employee?.name || auth.currentUser?.displayName || 'Dipendente';
   const today = getItalyDate();
-  const activeWinbackGroup = selectedDate === today ? winbackGroup : undefined;
+  const activeTodayFilter = selectedDate === today ? todayFilter : undefined;
 
   const selectedSourceCodes = useMemo(() => {
     if (sourceMode === 'mine') return [...ownSourceCodes];
@@ -119,11 +120,11 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
       nextTasks => {
         setTasks(nextTasks);
         setLoading(false);
-        setError('');
+        setLoadError('');
       },
       snapshotError => {
         console.error('Error loading call calendar:', snapshotError);
-        setError('Non è stato possibile caricare il calendario chiamate.');
+        setLoadError('Non è stato possibile caricare il calendario chiamate.');
         setLoading(false);
       },
     );
@@ -236,6 +237,17 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
     return eachDayOfInterval({ start, end });
   }, [visibleMonth]);
 
+  const overdueTaskIds = useMemo(() => new Set(modeTasks.filter(task =>
+    getTaskEffectiveDate(task) < today && operationalTaskIds.has(task.id) && isTaskActionable(task, today)
+  ).map(task => task.id)), [modeTasks, operationalTaskIds, today]);
+
+  const todayFilterTaskIds = useMemo(() => {
+    if (!activeTodayFilter) return undefined;
+    if (activeTodayFilter === 'allOverdue') return overdueTaskIds;
+    return new Set(modeTasks.filter(task => matchesWinbackCalendarGroup(task, activeTodayFilter, today))
+      .map(task => task.id));
+  }, [activeTodayFilter, modeTasks, overdueTaskIds, today]);
+
   const countsByDate = useMemo(() => {
     const counts = new Map<string, number>();
     modeTasks.forEach(task => {
@@ -243,12 +255,12 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
       getTaskCalendarDates(
         task, today, operationalTaskIds.has(task.id) && isTaskActionable(task, today),
       ).forEach(date => {
-        if (date === today && activeWinbackGroup && !matchesWinbackCalendarGroup(task, activeWinbackGroup, today)) return;
+        if (date === today && todayFilterTaskIds && !todayFilterTaskIds.has(task.id)) return;
         counts.set(date, (counts.get(date) || 0) + 1);
       });
     });
     return counts;
-  }, [modeTasks, operationalTaskIds, today, selectedCategories, activeWinbackGroup]);
+  }, [modeTasks, operationalTaskIds, today, selectedCategories, todayFilterTaskIds]);
 
   const filteredTasks = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
@@ -268,7 +280,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
         return isSelectedDay &&
           matchesSearch &&
           matchesCategorySelection(task, selectedCategories) &&
-          (!activeWinbackGroup || matchesWinbackCalendarGroup(task, activeWinbackGroup, today));
+          (!todayFilterTaskIds || todayFilterTaskIds.has(task.id));
       })
       .sort((first, second) => {
         const firstDate = getTaskEffectiveDate(first);
@@ -277,11 +289,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
         if (dateComparison !== 0) return dateComparison;
         return first.clientName.localeCompare(second.clientName, 'it');
       });
-  }, [modeTasks, operationalTaskIds, selectedDate, today, search, selectedCategories, activeWinbackGroup]);
-
-  const overdueCount = modeTasks.filter(task =>
-    getTaskEffectiveDate(task) < today && operationalTaskIds.has(task.id) && isTaskActionable(task, today)
-  ).length;
+  }, [modeTasks, operationalTaskIds, selectedDate, today, search, selectedCategories, todayFilterTaskIds]);
 
   const clientLists = useMemo(() => ({
     recovered: modeTasks
@@ -302,18 +310,24 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
     setCalendarTargetId('');
   }, [calendarTargetId]);
 
+  const closeClientList = () => {
+    setCallback(null);
+    setOpenClientList(null);
+  };
+
   const openCallInCalendar = (task: CallTask, date: string) => {
     setSelectedDate(date);
     setVisibleMonth(startOfMonth(parseISO(date)));
     setSearch('');
     setSelectedCategories([task.category === 'campagna' && task.campaignId ? `campaign:${task.campaignId}` : task.category]);
-    setWinbackGroup(undefined);
-    setOpenClientList(null);
+    setTodayFilter(undefined);
+    closeClientList();
     setCalendarTargetId(task.id);
   };
 
   const claimTask = async (task: CallTask) => {
-    setSavingTaskId(task.id);
+    setSaving(true);
+    setError('');
     try {
       await updateDoc(doc(db, 'call_tasks', task.id), {
         assignedToUid: currentUid,
@@ -327,18 +341,23 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
       console.error('Error claiming task:', claimError);
       setError('La chiamata non può essere presa in carico in questo momento.');
     } finally {
-      setSavingTaskId('');
+      setSaving(false);
     }
   };
 
-  const changeStatus = async (task: CallTask, nextStatus: CallStatusId) => {
+  const changeStatus = (task: CallTask, nextStatus: CallStatusId, date: string) => {
     if (nextStatus === 'da_richiamare') {
-      setCallbackTaskId(task.id);
-      setCallbackDate(task.callbackDate || adjustSuggestedCallback(selectedDate, today));
+      const deadline = getTaskCallbackDeadline(task);
+      const suggested = task.callbackDate && task.callbackDate >= today
+        ? task.callbackDate
+        : adjustSuggestedCallback(date, today);
+      setError('');
+      setCallback({ taskId: task.id, date: deadline && suggested > deadline ? deadline : suggested });
       return;
     }
 
-    await saveStatus(task, nextStatus);
+    setCallback(null);
+    if (nextStatus !== task.status) void saveStatus(task, nextStatus);
   };
 
   const saveStatus = async (
@@ -353,7 +372,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
         (callbackDeadline ? ' e non oltre la scadenza.' : '.'));
       return;
     }
-    setSavingTaskId(task.id);
+    setSaving(true);
     setError('');
     const updatePayload = {
       status: nextStatus,
@@ -373,14 +392,96 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
 
     try {
       await updateDoc(doc(db, 'call_tasks', task.id), updatePayload);
-      setCallbackTaskId('');
-      setCallbackDate('');
+      setCallback(null);
     } catch (saveError) {
       console.error('Error updating call status:', saveError);
       setError('Non è stato possibile aggiornare lo stato della chiamata.');
     } finally {
-      setSavingTaskId('');
+      setSaving(false);
     }
+  };
+
+  const renderStatusControls = (task: CallTask, date = selectedDate) => {
+    const isOperational = operationalTaskIds.has(task.id) && isTaskWithinWorkingPeriod(task, today);
+    const isOutcomeEditable = operationalTaskIds.has(task.id) && canEditTaskOutcome(task, today);
+    const isOwnSource = ownSourceCodes.some(code => code === task.sourceCode);
+    const assignedToOther = task.assignedToUid && task.assignedToUid !== currentUid;
+    const canEdit = isOutcomeEditable && !assignedToOther && (isOwnSource || task.assignedToUid === currentUid);
+    const needsClaim = isOutcomeEditable && !isOwnSource && !task.assignedToUid;
+    const pendingCallback = canEdit && callback?.taskId === task.id ? callback : null;
+
+    return (
+      <>
+        {needsClaim ? (
+          <button
+            type="button"
+            onClick={() => claimTask(task)}
+            disabled={saving}
+            className="w-full bg-[#003781] text-white py-2.5 rounded-lg text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            <HandHelping size={17} />
+            Prendi in carico
+          </button>
+        ) : (
+          <select
+            aria-label={`Stato di ${task.clientName}`}
+            value={pendingCallback ? 'da_richiamare' : task.status}
+            onChange={event => changeStatus(task, event.target.value as CallStatusId, date)}
+            disabled={!canEdit || saving}
+            className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white outline-none focus:ring-2 focus:ring-[#003781] disabled:bg-slate-100 disabled:text-slate-400"
+          >
+            {CALL_STATUSES.map(status => (
+              <option key={status.id} value={status.id}>{status.label}</option>
+            ))}
+          </select>
+        )}
+
+        {!isOperational && (
+          <p className="text-[11px] text-slate-500 mt-2">
+            {isTaskExpired(task, today) ? 'Finestra scaduta · storico' : 'Storico'}
+          </p>
+        )}
+
+        {assignedToOther && (
+          <p className="text-[11px] text-slate-500 mt-2">
+            Chiamata già presa in carico da {task.assignedToName}.
+          </p>
+        )}
+
+        {pendingCallback && (
+          <div className="mt-2 flex gap-2">
+            <input
+              type="date"
+              aria-label={`Data di richiamo per ${task.clientName}`}
+              min={today}
+              max={getTaskCallbackDeadline(task)}
+              value={pendingCallback.date}
+              onChange={event => setCallback({ taskId: task.id, date: event.target.value })}
+              disabled={saving}
+              className="min-w-0 flex-1 border border-amber-300 rounded-lg px-2 py-2 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => saveStatus(task, 'da_richiamare', pendingCallback.date)}
+              disabled={!pendingCallback.date || saving}
+              className="p-2.5 bg-amber-500 text-white rounded-lg disabled:opacity-40"
+              title="Conferma richiamo"
+            >
+              <Check size={17} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCallback(null)}
+              disabled={saving}
+              className="p-2.5 bg-white text-slate-600 border border-slate-300 rounded-lg disabled:opacity-40"
+              title="Annulla richiamo"
+            >
+              <X size={17} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </>
+    );
   };
 
   if (loading) {
@@ -389,9 +490,9 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
 
   return (
     <div className="space-y-5">
-      {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-lg text-sm">
-          {error}
+      {(loadError || (error && openClientList?.id !== 'inProgress')) && (
+        <div role="alert" className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-lg text-sm">
+          {loadError || error}
         </div>
       )}
 
@@ -545,7 +646,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
                     type="button"
                     onClick={() => {
                       setSelectedDate(date);
-                      if (date !== today) setWinbackGroup(undefined);
+                      if (date !== today || todayFilter === 'allOverdue') setTodayFilter(undefined);
                     }}
                     className={`h-10 min-w-0 rounded-md text-xs relative flex items-center justify-center ${
                       selected
@@ -575,21 +676,35 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
               onClick={() => {
                 setSelectedDate(today);
                 setVisibleMonth(startOfMonth(parseISO(today)));
+                if (todayFilter === 'allOverdue') setTodayFilter(undefined);
               }}
               className="mt-4 w-full border border-slate-300 rounded-lg py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
             >
               Vai a oggi
             </button>
 
-            {overdueCount > 0 && (
-              <div className="mt-3 bg-red-50 border border-red-100 rounded-lg p-3 flex items-center gap-2">
-                <Clock3 size={17} className="text-red-600" />
-                <div>
-                  <p className="text-sm font-bold text-red-700">{overdueCount} arretrate</p>
-                  <p className="text-[11px] text-red-600">Visibili selezionando oggi</p>
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              aria-pressed={activeTodayFilter === 'allOverdue'}
+              aria-controls="calendar-call-results"
+              onClick={() => {
+                if (activeTodayFilter === 'allOverdue') {
+                  setTodayFilter(undefined);
+                  return;
+                }
+                setSelectedDate(today);
+                setVisibleMonth(startOfMonth(parseISO(today)));
+                setSelectedCategories([]);
+                setSearch('');
+                setTodayFilter('allOverdue');
+              }}
+              className="mt-3 w-full rounded-lg border border-red-200 bg-red-50 p-3 flex items-center gap-2 text-left text-red-700 transition-colors hover:bg-red-100 aria-pressed:bg-red-100 aria-pressed:border-red-400"
+            >
+              <Clock3 size={17} className="shrink-0" aria-hidden="true" />
+              <span className="flex-1 text-sm font-bold">Arretrate</span>
+              <span className="text-sm font-bold tabular-nums">{overdueTaskIds.size}</span>
+              <ChevronRight size={17} className="shrink-0" aria-hidden="true" />
+            </button>
 
             {CLIENT_LISTS.map(list => {
               const { id, title, Icon, color, border, background, hover } = list;
@@ -600,7 +715,11 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
                 key={id}
                 type="button"
                 aria-haspopup="dialog"
-                onClick={() => setOpenClientList(list)}
+                onClick={() => {
+                  setCallback(null);
+                  setError('');
+                  setOpenClientList(list);
+                }}
                 className={`mt-3 w-full border rounded-lg p-3 flex items-center gap-2 text-left transition-colors ${color} ${border} ${background} ${hover}`}
               >
                 <Icon size={17} className="shrink-0" aria-hidden="true" />
@@ -639,21 +758,21 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
                   selected={selectedCategories}
                   onChange={categories => {
                     setSelectedCategories(categories);
-                    setWinbackGroup(undefined);
+                    if (todayFilter !== 'allOverdue') setTodayFilter(undefined);
                   }}
                   campaigns={campaignOptions}
                 />
               </div>
             </div>
 
-            {activeWinbackGroup && (
+            {activeTodayFilter && (
               <button
                 type="button"
-                onClick={() => setWinbackGroup(undefined)}
-                aria-label="Rimuovi il filtro sullo stato Winback"
+                onClick={() => setTodayFilter(undefined)}
+                aria-label={activeTodayFilter === 'allOverdue' ? 'Rimuovi il filtro Arretrate' : 'Rimuovi il filtro sullo stato Winback'}
                 className="mb-3 inline-flex items-center gap-1.5 rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-[#003781] hover:bg-blue-100"
               >
-                {WINBACK_CALENDAR_GROUPS.find(group => group.id === activeWinbackGroup)?.label}
+                {activeTodayFilter === 'allOverdue' ? 'Arretrate' : WINBACK_CALENDAR_GROUPS.find(group => group.id === activeTodayFilter)?.label}
                 <X size={14} aria-hidden="true" />
               </button>
             )}
@@ -663,21 +782,12 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
               {' '}I clienti Winback restano modificabili anche dopo la data anniversario.
             </p>
 
-            <div className="space-y-3">
+            <div id="calendar-call-results" className="space-y-3">
               {filteredTasks.map(task => {
                 const effectiveDate = getTaskEffectiveDate(task);
                 const isCalled = task.status === 'chiamato';
-                const isOverdue = effectiveDate < today && operationalTaskIds.has(task.id) && isTaskActionable(task, today);
-                const isExpired = isTaskExpired(task, today);
+                const isOverdue = overdueTaskIds.has(task.id);
                 const lastActionDate = getTaskLastActionDate(task);
-                const isOperational = operationalTaskIds.has(task.id) &&
-                  isTaskWithinWorkingPeriod(task, today);
-                const isOutcomeEditable = operationalTaskIds.has(task.id) &&
-                  canEditTaskOutcome(task, today);
-                const isOwnSource = ownSourceCodes.some(code => code === task.sourceCode);
-                const assignedToOther = task.assignedToUid && task.assignedToUid !== currentUid;
-                const canEdit = isOutcomeEditable && !assignedToOther && (isOwnSource || task.assignedToUid === currentUid);
-                const needsClaim = isOutcomeEditable && !isOwnSource && !task.assignedToUid;
 
                 return (
                   <article
@@ -795,62 +905,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
                       </div>
 
                       <div className="w-full lg:w-64 shrink-0">
-                        {needsClaim ? (
-                          <button
-                            type="button"
-                            onClick={() => claimTask(task)}
-                            disabled={savingTaskId === task.id}
-                            className="w-full bg-[#003781] text-white py-2.5 rounded-lg text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
-                          >
-                            <HandHelping size={17} />
-                            Prendi in carico
-                          </button>
-                        ) : (
-                          <select
-                            value={task.status}
-                            onChange={event => changeStatus(task, event.target.value as CallStatusId)}
-                            disabled={!canEdit || savingTaskId === task.id}
-                            className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white outline-none focus:ring-2 focus:ring-[#003781] disabled:bg-slate-100 disabled:text-slate-400"
-                          >
-                            {CALL_STATUSES.map(status => (
-                              <option key={status.id} value={status.id}>{status.label}</option>
-                            ))}
-                          </select>
-                        )}
-
-                        {!isOperational && (
-                          <p className="text-[11px] text-slate-500 mt-2">
-                            {isExpired ? 'Finestra scaduta · storico' : 'Storico'}
-                          </p>
-                        )}
-
-                        {assignedToOther && (
-                          <p className="text-[11px] text-slate-500 mt-2">
-                            Chiamata già presa in carico da {task.assignedToName}.
-                          </p>
-                        )}
-
-                        {callbackTaskId === task.id && (
-                          <div className="mt-2 flex gap-2">
-                            <input
-                              type="date"
-                              min={today}
-                              max={getTaskCallbackDeadline(task)}
-                              value={callbackDate}
-                              onChange={event => setCallbackDate(event.target.value)}
-                              className="min-w-0 flex-1 border border-amber-300 rounded-lg px-2 py-2 text-sm"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => callbackDate && saveStatus(task, 'da_richiamare', callbackDate)}
-                              disabled={!callbackDate || savingTaskId === task.id}
-                              className="p-2.5 bg-amber-500 text-white rounded-lg disabled:opacity-40"
-                              title="Conferma richiamo"
-                            >
-                              <Check size={17} />
-                            </button>
-                          </div>
-                        )}
+                        {renderStatusControls(task)}
                       </div>
                     </div>
                   </article>
@@ -870,18 +925,22 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
       {openClientList && <CalendarClientList
         list={openClientList}
         tasks={clientLists[openClientList.id]}
-        onClose={() => setOpenClientList(null)}
+        onClose={closeClientList}
         onOpenCall={openCallInCalendar}
+        renderStatusControls={openClientList.id === 'inProgress' ? renderStatusControls : undefined}
+        error={openClientList.id === 'inProgress' ? error : undefined}
       />}
     </div>
   );
 }
 
-function CalendarClientList({ list, tasks, onClose, onOpenCall }: {
+function CalendarClientList({ list, tasks, onClose, onOpenCall, renderStatusControls, error }: {
   list: ClientList;
   tasks: CallTask[];
   onClose: () => void;
   onOpenCall: (task: CallTask, date: string) => void;
+  renderStatusControls?: (task: CallTask, date: string) => React.ReactNode;
+  error?: string;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const { id, title, Icon, color, border, background } = list;
@@ -921,6 +980,12 @@ function CalendarClientList({ list, tasks, onClose, onOpenCall }: {
           </button>
         </div>
 
+        {error && (
+          <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 sm:px-5">
+            {error}
+          </p>
+        )}
+
         <div className="space-y-3 overflow-y-auto p-4 sm:p-5">
           {tasks.length === 0 && (
             <p className="py-6 text-center text-sm text-slate-500">Nessun cliente in questo elenco.</p>
@@ -938,7 +1003,9 @@ function CalendarClientList({ list, tasks, onClose, onOpenCall }: {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h4 className="font-bold text-slate-800">{task.clientName}</h4>
-                      <span className={`rounded bg-white px-2 py-1 text-[10px] font-bold ${color}`}>{status}</span>
+                      {!renderStatusControls && (
+                        <span className={`rounded bg-white px-2 py-1 text-[10px] font-bold ${color}`}>{status}</span>
+                      )}
                       <span className="rounded bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700">
                         {getTaskCategoryLabel(task)}
                       </span>
@@ -967,17 +1034,20 @@ function CalendarClientList({ list, tasks, onClose, onOpenCall }: {
                     )}
                   </div>
 
-                  {task.phone ? (
-                    <a
-                      href={`tel:${task.phone.replace(/\s+/g, '')}`}
-                      className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#003781] px-3 py-2 text-sm font-bold text-white"
-                    >
-                      <Phone size={16} aria-hidden="true" />
-                      {task.phone}
-                    </a>
-                  ) : (
-                    <span className="shrink-0 text-xs font-semibold text-red-600">Telefono assente</span>
-                  )}
+                  <div className={renderStatusControls ? 'w-full shrink-0 space-y-2 sm:w-64' : 'shrink-0'}>
+                    {task.phone ? (
+                      <a
+                        href={`tel:${task.phone.replace(/\s+/g, '')}`}
+                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#003781] px-3 py-2 text-sm font-bold text-white"
+                      >
+                        <Phone size={16} aria-hidden="true" />
+                        {task.phone}
+                      </a>
+                    ) : (
+                      <p className="text-xs font-semibold text-red-600">Telefono assente</p>
+                    )}
+                    {renderStatusControls?.(task, calendarDate)}
+                  </div>
                 </div>
               </article>
             );
