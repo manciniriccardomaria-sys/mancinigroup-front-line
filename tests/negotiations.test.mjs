@@ -96,8 +96,8 @@ const firestoreMock = {
       export const getDocs = async q => {
         globalThis.negotiationReads.push(q);
         if (globalThis.negotiationReadFailures?.includes(q.name)) throw new Error('archive unavailable');
-        const sourceCodes = q.filters.find(([field, operator]) => field === 'sourceCode' && operator === 'in')?.[2];
-        const records = (globalThis.importedCustomers[q.name] || []).filter(record => !sourceCodes || sourceCodes.includes(record.sourceCode));
+        const fiscalCode = q.filters.find(([field, operator]) => field === 'fiscalCode' && operator === '==')?.[2];
+        const records = (globalThis.importedCustomers[q.name] || []).filter(record => record.fiscalCode === fiscalCode);
         return { docs: records.map(data => ({ data: () => data })) };
       };
       export const onSnapshot = () => () => {};
@@ -163,8 +163,10 @@ test('company lookup uses the registry name and leaves conflicts for manual entr
   const conflict = await service.findNegotiationCompany(company.vatNumber);
   assert.equal(conflict.companyName, '');
   assert.match(conflict.notice, /più anagrafiche/);
-  globalThis.denyRegistryLookup = true;
+  delete globalThis.negotiationStore[path];
   assert.equal(await service.findNegotiationCompany(company.vatNumber), null);
+  globalThis.denyRegistryLookup = true;
+  await assert.rejects(service.findNegotiationCompany(company.vatNumber), { code: 'permission-denied' });
   assert.deepEqual(globalThis.negotiationReads, []);
 });
 
@@ -192,20 +194,17 @@ test('Marina can use both assigned sources and keeps counters in the existing da
   await assert.rejects(service.saveNegotiation({ ...marinaProposal, sourceCode: '098', sourceName: 'MANCINI RICCARDO MARIA' }), /fonte assegnata/);
 });
 
-test('Marina falls back to her sources if the central lookup is denied', async () => {
-  reset();
-  globalThis.negotiationUser = { uid: 'marina', email: marinaEmail };
-  globalThis.denyRegistryLookup = true;
-  globalThis.importedCustomers = {
-    call_tasks: [
-      { ...customer, firstName: 'Altro nome', sourceCode: '098' },
-      { ...customer, sourceCode: '043' },
-    ],
-  };
-  assert.equal((await service.findNegotiationCustomer(customer.fiscalCode)).firstName, 'Mario');
-  for (const read of globalThis.negotiationReads) assert.deepEqual(read.filters[1], ['sourceCode', 'in', ['005', '043']]);
-  globalThis.importedCustomers.call_tasks.pop();
-  assert.equal(await service.findNegotiationCustomer(customer.fiscalCode), null);
+test('Marina finds customers from other sources by exact fiscal code in each fallback archive', async () => {
+  for (const archive of ['new_clients', 'call_tasks', 'expiration_records']) {
+    reset();
+    globalThis.negotiationUser = { uid: 'marina', email: marinaEmail };
+    globalThis.importedCustomers = { [archive]: [{ ...customer, sourceCode: '008' }] };
+    assert.equal((await service.findNegotiationCustomer(customer.fiscalCode)).firstName, 'Mario');
+    for (const read of globalThis.negotiationReads) {
+      assert.deepEqual(read.filters, [['fiscalCode', '==', customer.fiscalCode], ['limit', 10]]);
+    }
+    assert.equal(await service.findNegotiationCustomer('VRDLGI80A01H501K'), null);
+  }
 });
 
 test('Nicoletta records negotiations for source 017 in her existing daily report', async () => {
@@ -218,12 +217,6 @@ test('Nicoletta records negotiations for source 017 in her existing daily report
   assert.deepEqual(globalThis.negotiationStore[reportPath].values, { smeg: 3, incassi: 3 });
   assert.equal(globalThis.negotiationStore['negotiation_test_deals/nicole_deal-1'].ownerName, 'Nicoletta Cecchini');
   await assert.rejects(service.saveNegotiation({ ...input, sourceCode: '005', sourceName: 'BARTOLI MARINA ANGELA' }), /fonte assegnata/);
-
-  globalThis.denyRegistryLookup = true;
-  const otherFiscalCode = 'VRDLGI80A01H501K';
-  globalThis.importedCustomers = { call_tasks: [{ ...customer, fiscalCode: otherFiscalCode, sourceCode: '043' }] };
-  assert.equal(await service.findNegotiationCustomer(otherFiscalCode), null);
-  for (const read of globalThis.negotiationReads) assert.deepEqual(read.filters[1], ['sourceCode', 'in', ['017']]);
 });
 
 test('Valeria, Rossella and Angela can save to their assigned sources using their existing reports', async () => {
@@ -356,7 +349,6 @@ test('lookup uses saved separate names first and otherwise finds imported client
   globalThis.importedCustomers = { call_tasks: [{ fiscalCode: customer.fiscalCode, clientName: 'ROSSI MARIO', sourceCode: '098', birthDate: customer.birthDate }] };
   assert.equal((await service.findNegotiationCustomer(customer.fiscalCode)).birthDate, customer.birthDate);
   assert.equal(globalThis.negotiationReads.length, 3);
-  for (const read of globalThis.negotiationReads) assert.deepEqual(read.filters[1], ['sourceCode', 'in', ['098']]);
   globalThis.importedCustomers = {};
   assert.equal(await service.findNegotiationCustomer(customer.fiscalCode), null);
 });

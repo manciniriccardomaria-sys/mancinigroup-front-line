@@ -573,7 +573,15 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // A bounded proposal lookup must constrain the fiscal code to a matching value.
+    function canLookUpProposalCustomer() {
+      return hasNegotiationsAccess() && request.query.limit <= 10 &&
+        resource.data.fiscalCode is string &&
+        resource.data.fiscalCode.matches('^[A-Z]{6}[0-9LMNPQRSTUV]{2}[ABCDEHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$');
+    }
+
     match /new_clients/{clientId} {
+      allow list: if canLookUpProposalCustomer();
       allow read: if isAdmin() ||
         (hasNegotiationsAccess() && resource.data.sourceCode in negotiationProfile().sourceCodes);
       allow create, update: if isAdmin() &&
@@ -582,6 +590,7 @@ service cloud.firestore {
     }
 
     match /expiration_records/{recordId} {
+      allow list: if canLookUpProposalCustomer();
       allow read: if isAdmin() ||
         (hasNegotiationsAccess() && resource.data.sourceCode in negotiationProfile().sourceCodes);
       allow create, update: if isAdmin() &&
@@ -598,7 +607,7 @@ service cloud.firestore {
 
     match /customer_registry/{identifier} {
       allow get: if isAdmin() || (identifier.matches('^([A-Z0-9]{16}|\\d{11})$') &&
-        hasNegotiationsAccess() && resource.data.sourceCodes.hasAny(negotiationProfile().sourceCodes));
+        hasNegotiationsAccess());
       allow list: if isAdmin();
       allow create, update: if isAdmin() &&
         request.resource.data.keys().hasAll([

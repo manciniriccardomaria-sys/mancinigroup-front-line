@@ -75,8 +75,7 @@ registrare l’attività.
 Il codice fiscale cerca prima le anagrafiche già inserite dal profilo, poi
 l'anagrafica generale `customer_registry`, con lettura diretta del documento
 identificato dal CF. Se il cliente non è disponibile, la ricerca consulta
-gli archivi `new_clients`, `call_tasks` ed `expiration_records`. La ricerca
-negli archivi è limitata alle fonti assegnate al profilo.
+gli archivi `new_clients`, `call_tasks` ed `expiration_records`. La ricerca per CF comprende i clienti di tutte le fonti.
 Gli import dell'anagrafica generale separano `Cognome Nome` verificando le
 lettere del CF, anche per i cognomi composti. Le separazioni incerte vengono
 segnalate e restano correggibili. I CF associati a dati discordanti sono
@@ -89,7 +88,7 @@ clienti**, caricando l'export “Tutti i clienti” in formato `.xlsx`. Il panne
 mostra analisi, duplicati, anomalie, progresso, ultimo import e una ricerca
 CF/P.IVA sul dato effettivamente memorizzato. La scheda proposta cerca la
 partita IVA nelle anagrafiche già salvate dal profilo e nell’anagrafica
-generale per le fonti assegnate. Le anagrafiche aziendali discordanti
+generale di tutte le fonti. Le anagrafiche aziendali discordanti
 richiedono la verifica e la compilazione manuale del nome.
 
 L'import salva esclusivamente identificativo, nominativo, nascita, fonte,

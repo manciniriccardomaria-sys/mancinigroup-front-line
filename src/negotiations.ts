@@ -30,14 +30,8 @@ export function createNegotiationId(): string {
 async function findCustomerRecord(uid: string, identifier: string) {
   const saved = await getDoc(doc(db, NEGOTIATION_CUSTOMERS_COLLECTION, `${uid}_${identifier}`));
   if (saved.exists()) return saved.data();
-  try {
-    const registry = await getDoc(doc(db, CUSTOMER_REGISTRY_COLLECTION, identifier));
-    return registry.data();
-  } catch (error) {
-    // The registry can deny reads for unknown IDs and IDs outside the employee's sources.
-    if (errorCode(error) !== 'permission-denied') throw error;
-    return undefined;
-  }
+  const registry = await getDoc(doc(db, CUSTOMER_REGISTRY_COLLECTION, identifier));
+  return registry.data();
 }
 
 export async function findNegotiationCompany(vatNumber: string) {
@@ -54,15 +48,14 @@ export async function findNegotiationCompany(vatNumber: string) {
 }
 
 export async function findNegotiationCustomer(fiscalCode: string): Promise<CustomerMatch | null> {
-  const { user, employee } = requireNegotiationsUser();
+  const { user } = requireNegotiationsUser();
   const normalized = normalizeFiscalCode(fiscalCode);
   if (!isValidFiscalCode(normalized)) return null;
   const record = await findCustomerRecord(user.uid, normalized);
   if (record) return customerMatchFromRecord(record);
 
-  const sourceFilter = where('sourceCode', 'in', employee.sourceCodes);
   const snapshots = await Promise.allSettled(['new_clients', 'call_tasks', 'expiration_records'].map(name =>
-    getDocs(query(collection(db, name), where('fiscalCode', '==', normalized), sourceFilter, limit(10)))
+    getDocs(query(collection(db, name), where('fiscalCode', '==', normalized), limit(10)))
   ));
   const matches = snapshots.flatMap(result => result.status === 'fulfilled' ? result.value.docs.map(item => customerMatchFromRecord(item.data())) : []);
   if (matches.length === 0) {
