@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { differenceInCalendarDays, parseISO } from 'date-fns';
 import {
   addDoc,
@@ -22,7 +22,6 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { db } from '../firebase';
@@ -46,6 +45,7 @@ import {
 } from '../customerClusters';
 import { ImportColumnMapping } from '../importColumnResolver';
 import { getItalyDate } from '../lib/utils';
+import CustomerRegistryPanel from './CustomerRegistryPanel';
 
 type CampaignDraft = {
   id?: string;
@@ -112,7 +112,16 @@ const IMPORT_OPTIONS: Array<{
   },
 ];
 
+const IMPORT_SECTIONS = [
+  { id: 'upload', label: 'Nuova importazione' },
+  { id: 'coverage', label: 'Copertura dati' },
+  { id: 'campaigns', label: 'Campagne' },
+  { id: 'registry', label: 'Anagrafica clienti' },
+] as const;
+
 export default function AdminImportPanel() {
+  const [section, setSection] = useState<typeof IMPORT_SECTIONS[number]['id']>('upload');
+  const reviewTitle = useRef<HTMLHeadingElement>(null);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [campaignDraft, setCampaignDraft] = useState<CampaignDraft>(EMPTY_CAMPAIGN);
   const [savingCampaign, setSavingCampaign] = useState(false);
@@ -129,6 +138,12 @@ export default function AdminImportPanel() {
   const [importAnalysis, setImportAnalysis] = useState<ImportAnalysis | null>(null);
   const [importError, setImportError] = useState('');
   const [importMessage, setImportMessage] = useState('');
+  const busy = analyzingImport || importing;
+  const importOption = IMPORT_OPTIONS.find(option => option.kind === selectedImportKind);
+
+  useEffect(() => {
+    if (importAnalysis && section === 'upload') reviewTitle.current?.focus();
+  }, [importAnalysis, section]);
 
   useEffect(() => {
     return onSnapshot(collection(db, 'campaigns'), snapshot => {
@@ -150,6 +165,7 @@ export default function AdminImportPanel() {
   );
 
   useEffect(() => {
+    if (section !== 'coverage') return;
     const definitions = [
       ...activeCampaigns.map(campaign => ({
         key: `campaign:${campaign.id}`,
@@ -197,7 +213,7 @@ export default function AdminImportPanel() {
       listening = false;
       unsubscribers.forEach(unsubscribe => unsubscribe());
     };
-  }, [activeCampaigns]);
+  }, [activeCampaigns, section]);
 
   const coverageItems = useMemo<CoverageItem[]>(() => {
     const today = parseISO(getItalyDate());
@@ -394,22 +410,22 @@ export default function AdminImportPanel() {
     if (campaignDraft.id === campaign.id) setCampaignDraft(EMPTY_CAMPAIGN);
   };
 
-  const prepareImport = (kind: ImportKind) => {
+  const chooseImport = (kind: UploadKind | '') => {
     setSelectedImportKind(kind);
     setSelectedFiles([]);
     setImportAnalysis(null);
     setImportError('');
     setImportMessage('');
-    window.setTimeout(() => {
-      document.getElementById('import-upload')?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      });
-    }, 0);
+  };
+
+  const prepareImport = (kind: ImportKind) => {
+    chooseImport(kind);
+    setSection('upload');
+    window.scrollTo(0, 0);
   };
 
   const analyzeImport = async () => {
-    if (!selectedImportKind || selectedFiles.length === 0) return;
+    if (busy || !selectedImportKind || selectedFiles.length === 0) return;
 
     setAnalyzingImport(true);
     setImportAnalysis(null);
@@ -440,7 +456,7 @@ export default function AdminImportPanel() {
   };
 
   const confirmImport = async () => {
-    if (!importAnalysis || hasInvalidAnalysis(importAnalysis)) return;
+    if (busy || !importAnalysis || hasInvalidAnalysis(importAnalysis)) return;
 
     setImporting(true);
     setImportError('');
@@ -514,8 +530,13 @@ export default function AdminImportPanel() {
   };
 
   return (
-    <div className="space-y-8">
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+    <div className="admin-stack">
+      <nav className="admin-tabbar" aria-label="Importazioni e campagne">
+        {IMPORT_SECTIONS.map(item => <button key={item.id} type="button" disabled={busy}
+          aria-current={section === item.id ? 'true' : undefined} onClick={() => setSection(item.id)}>{item.label}</button>)}
+      </nav>
+      {section === 'registry' && <CustomerRegistryPanel />}
+      {section === 'campaigns' && <section className="admin-panel overflow-hidden">
         <div className="p-5 border-b border-slate-200 flex items-center gap-3">
           <CalendarPlus className="text-[#003781]" size={22} />
           <div>
@@ -757,9 +778,9 @@ export default function AdminImportPanel() {
             </button>
           </form>
         </div>
-      </section>
+      </section>}
 
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+      {section === 'coverage' && <section className="admin-panel overflow-hidden">
         <div className="p-5 border-b border-slate-200 flex items-center gap-3">
           <div className="p-2 bg-blue-50 text-[#003781] rounded-lg">
             <CalendarClock size={22} />
@@ -857,129 +878,70 @@ export default function AdminImportPanel() {
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
-      <section id="import-upload" className="bg-white border border-slate-200 rounded-lg overflow-hidden scroll-mt-4">
-        <div className="p-5 border-b border-slate-200 flex items-center gap-3">
-          <div className="p-2 bg-blue-50 text-[#003781] rounded-lg">
-            <FileSpreadsheet size={22} />
-          </div>
-          <div>
-            <h3 className="font-bold text-slate-800">Carica estrazione</h3>
-            <p className="text-sm text-slate-500">
-              Seleziona il tipo, controlla le colonne riconosciute e conferma solo dopo l’anteprima.
-            </p>
-          </div>
-        </div>
+      {section === 'upload' && <section className="admin-panel">
+        <ol className="admin-import-steps" aria-label="Passaggi importazione">
+          {['Scegli il file', 'Controlla i dati', 'Conferma l’importazione'].map((label, index) => {
+            const step = importMessage || importing ? 2 : importAnalysis ? 1 : 0;
+            return <li key={label} aria-current={index === step ? 'step' : undefined} data-done={index < step}>
+              <span aria-hidden="true">{index < step ? '✓' : index + 1}</span>{label}
+            </li>;
+          })}
+        </ol>
 
-        <div className="p-5 grid grid-cols-1 xl:grid-cols-[340px_minmax(0,1fr)] gap-6">
-          <div className="space-y-4">
+        {importMessage ? <div className="p-5 space-y-3">
+          <div role="status" className="text-emerald-800">
+            <h2 className="flex items-center gap-2 font-bold text-lg"><CheckCircle2 size={20} /> Importazione completata</h2>
+            <p className="mt-1">{importMessage}</p>
+          </div>
+          <button className="admin-primary" type="button" onClick={() => chooseImport('')}>Avvia una nuova importazione</button>
+        </div> : !importAnalysis ? <div className="max-w-2xl p-5 space-y-4">
+          <h2 className="text-lg font-bold">Scegli il tipo di estrazione</h2>
+          <label className="block">
+            <span className="admin-filter-label">Tipo di estrazione</span>
+            <select className="admin-field w-full" value={selectedImportKind} disabled={busy}
+              onChange={event => chooseImport(event.target.value as UploadKind | '')}>
+              <option value="">Seleziona il tipo…</option>
+              {IMPORT_OPTIONS.map(option => <option key={option.kind} value={option.kind}>{option.title}</option>)}
+            </select>
+          </label>
+          {importOption && <>
+            <p className="admin-description">{importOption.description}</p>
             <label className="block">
-              <span className="text-sm font-bold text-slate-700">Tipo di caricamento</span>
-              <select
-                value={selectedImportKind}
-                onChange={event => {
-                  setSelectedImportKind(event.target.value as UploadKind | '');
-                  setSelectedFiles([]);
-                  setImportAnalysis(null);
-                  setImportError('');
-                  setImportMessage('');
-                }}
-                className="mt-2 w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white outline-none focus:ring-2 focus:ring-[#003781]"
-              >
-                <option value="">Seleziona il tipo…</option>
-                {IMPORT_OPTIONS.map(option => (
-                  <option key={option.kind} value={option.kind}>{option.title}</option>
-                ))}
-              </select>
-            </label>
-
-            {selectedImportKind && (
-              <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3">
-                {IMPORT_OPTIONS.find(option => option.kind === selectedImportKind)?.description}
-              </p>
-            )}
-
-            <label className={`flex items-center justify-center gap-2 border border-dashed border-slate-300 rounded-lg px-3 py-5 text-sm font-semibold text-slate-600 ${
-              selectedImportKind
-                ? 'cursor-pointer hover:bg-slate-50'
-                : 'opacity-50 cursor-not-allowed'
-            }`}>
-              <Upload size={18} />
-              {selectedFiles.length > 0
-                ? selectedFiles.length > 1
-                  ? `${selectedFiles.length} file selezionati`
-                  : selectedFiles[0].name
-                : selectedImportKind === 'winback'
-                  ? 'Seleziona uno o più file'
-                  : 'Seleziona file Excel'}
-              <input
-                key={selectedImportKind}
-                type="file"
-                accept=".xlsx"
-                multiple={selectedImportKind === 'winback'}
-                disabled={!selectedImportKind}
-                className="hidden"
+              <span className="admin-filter-label">{selectedImportKind === 'winback' ? 'File Excel (.xlsx), uno o più' : 'File Excel (.xlsx)'}</span>
+              <input key={selectedImportKind} type="file" accept=".xlsx" multiple={selectedImportKind === 'winback'}
+                disabled={busy} className="block max-w-full text-sm file:mr-3 file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:font-semibold file:text-blue-900"
                 onChange={event => {
                   const files = Array.from(event.target.files || []);
                   if (files.length === 0) return;
                   setSelectedFiles(selectedImportKind === 'winback' ? files : files.slice(0, 1));
-                  setImportAnalysis(null);
                   setImportError('');
-                  setImportMessage('');
-                }}
-              />
+                }} />
             </label>
-
-            {selectedFiles.length > 0 && (
-              <div className="text-xs text-slate-500 space-y-1 max-h-28 overflow-y-auto">
-                {selectedFiles.map(file => (
-                  <p key={`${file.name}-${file.lastModified}`} className="truncate">{file.name}</p>
-                ))}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={analyzeImport}
-              disabled={!selectedImportKind || selectedFiles.length === 0 || analyzingImport || importing}
-              className="w-full bg-[#003781] text-white rounded-lg py-2.5 text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-40"
-            >
-              {analyzingImport
-                ? <Loader2 className="animate-spin" size={17} />
-                : <FileSpreadsheet size={17} />}
-              {analyzingImport ? 'Analisi in corso…' : 'Analizza file'}
-            </button>
-
-            {importError && (
-              <div className="text-sm text-red-700 bg-red-50 border border-red-200 p-3 rounded-lg flex gap-2">
-                <AlertTriangle size={17} className="shrink-0 mt-0.5" />
-                <span>{importError}</span>
-              </div>
-            )}
-            {importMessage && (
-              <div className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 p-3 rounded-lg flex gap-2">
-                <CheckCircle2 size={17} className="shrink-0 mt-0.5" />
-                <span>{importMessage}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="min-w-0">
-            {!importAnalysis && (
-              <div className="h-full min-h-56 border border-dashed border-slate-300 rounded-lg flex items-center justify-center text-center p-8">
-                <div>
-                  <FileSpreadsheet size={34} className="mx-auto text-slate-300" />
-                  <p className="mt-3 text-sm font-bold text-slate-600">Nessun file ancora analizzato</p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    L’analisi non modifica i dati e mostra intestazioni, righe valide e anomalie.
-                  </p>
-                </div>
-              </div>
-            )}
-
+            {selectedFiles.length > 0 && <ul aria-label="File da analizzare" className="space-y-1 text-sm text-slate-600 break-all">
+              {selectedFiles.map((file, index) => <li key={index}>{file.name}</li>)}
+            </ul>}
+          </>}
+          <button className="admin-primary" type="button" onClick={analyzeImport} disabled={!selectedFiles.length || busy}>
+            {analyzingImport ? <Loader2 className="animate-spin" size={17} /> : <FileSpreadsheet size={17} />}
+            {analyzingImport ? 'Analisi in corso…' : 'Analizza file'}
+          </button>
+        </div> : null}
+        {importError && <p role="alert" className="mx-5 mb-4 p-3 bg-red-50 text-red-800 text-sm">{importError}</p>}
             {importAnalysis && (
-              <div className="space-y-5">
+              <div className="p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 ref={reviewTitle} tabIndex={-1} className="text-lg font-bold">Controlla i risultati</h2>
+                    <p className="admin-description">{importOption?.title} · {selectedFiles.length === 1 ? selectedFiles[0].name : `${selectedFiles.length} file`}</p>
+                  </div>
+                  <button className="admin-button" type="button" disabled={busy} onClick={() => {
+                    setImportAnalysis(null);
+                    setImportError('');
+                    setSelectedFiles([]);
+                  }}>Cambia file</button>
+                </div>
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                   <ImportMetric label="Righe lette" value={getAnalysisRowCount(importAnalysis)} />
                   <ImportMetric label="Righe valide" value={getAnalysisValidCount(importAnalysis)} />
@@ -1010,8 +972,10 @@ export default function AdminImportPanel() {
                       </div>
                     ))}
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs">
+                    <details className="px-2">
+                      <summary className="admin-link">Colonne riconosciute</summary>
+                      <div className="overflow-x-auto">
+                      <table className="admin-table">
                         <thead className="text-left text-slate-500 border-b border-slate-200">
                           <tr>
                             <th className="px-4 py-2 font-bold">Dato</th>
@@ -1035,7 +999,8 @@ export default function AdminImportPanel() {
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                      </div>
+                    </details>
                   </div>
                 ))}
 
@@ -1080,7 +1045,7 @@ export default function AdminImportPanel() {
                   type="button"
                   onClick={confirmImport}
                   disabled={importing || hasInvalidAnalysis(importAnalysis)}
-                  className="w-full bg-emerald-600 text-white rounded-lg py-3 text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-40"
+                  className="admin-primary"
                 >
                   {importing
                     ? <Loader2 className="animate-spin" size={17} />
@@ -1089,9 +1054,7 @@ export default function AdminImportPanel() {
                 </button>
               </div>
             )}
-          </div>
-        </div>
-      </section>
+      </section>}
     </div>
   );
 }

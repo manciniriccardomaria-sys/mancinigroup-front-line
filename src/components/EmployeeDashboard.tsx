@@ -29,7 +29,6 @@ import {
   Handshake,
   History,
   Target,
-  User as UserIcon,
   AlertTriangle,
   RefreshCw
 } from 'lucide-react';
@@ -48,6 +47,7 @@ import NegotiationsTab from './NegotiationsTab';
 import { adjustDetailedReportCount } from '../negotiations';
 import PilotDailyReport from './PilotDailyReport';
 import PilotWinbackSummary from './PilotWinbackSummary';
+import BrandLogo from './BrandLogo';
 import { PILOT_REPORT_CATEGORIES, PILOT_RETIRED_CATEGORIES, pilotActivityLabel } from '../pilotReportCatalog';
 import type { WinbackCalendarGroup } from '../winbackCalendar';
 
@@ -328,13 +328,11 @@ export default function EmployeeDashboard() {
       {/* Header */}
       <header className="bg-[#003781] text-white sticky top-0 z-10 shadow-md">
         <div className={`max-w-7xl mx-auto px-4 flex items-center justify-between ${negotiationsEnabled ? 'h-12' : 'h-16'}`}>
-          <div className="flex items-center gap-3">
-            <div className="bg-white/10 p-2 rounded-lg">
-              <UserIcon size={20} />
-            </div>
-            <div>
+          <div className="flex min-w-0 items-center gap-3 sm:gap-5">
+            <BrandLogo className="w-28 sm:w-40" />
+            <div className="min-w-0 border-l border-white/30 pl-3 sm:pl-5">
               <div className="flex items-center gap-2">
-                <h1 className="font-bold text-lg leading-none">{negotiationsEnabled ? employee?.name : auth.currentUser?.displayName}</h1>
+                <h1 className="truncate font-bold text-sm leading-tight sm:text-lg">{negotiationsEnabled ? employee?.name : auth.currentUser?.displayName}</h1>
               </div>
               <p className="text-blue-200 text-xs mt-1 flex items-center gap-1">
                 <Calendar size={12} />

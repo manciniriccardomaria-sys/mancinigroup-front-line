@@ -1,15 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import {
-  Activity,
-  BarChart3,
   CalendarClock,
-  CheckCircle2,
   ChevronDown,
   Clock3,
   Download,
   PhoneCall,
   Search,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { addDays, format, isValid, parseISO, startOfMonth, startOfWeek } from 'date-fns';
 import { it } from 'date-fns/locale';
@@ -40,7 +38,8 @@ import CallCategoryFilter, {
   CampaignFilterOption,
 } from './CallCategoryFilter';
 
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 25;
+const OPERATIONAL_VIEWS = ['today', 'overdue', 'next7', 'active', 'worked', 'workedPossible', 'possible', 'history'] as const;
 const WINBACK_PERFORMANCE_ID = '__winback__';
 type OperationalView =
   | 'today'
@@ -84,10 +83,11 @@ type CampaignPerformance = {
   sources: CampaignSourcePerformance[];
 };
 
-export default function AdminCallCenter() {
+export default function AdminCallCenter({ showList, onOpenList }: { showList: boolean; onOpenList: () => void }) {
   const [tasks, setTasks] = useState<CallTask[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadedQuery, setLoadedQuery] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<CallStatusId | 'all'>('all');
   const [selectedCategories, setSelectedCategories] = useState<CallCategorySelection[]>([]);
@@ -101,7 +101,6 @@ export default function AdminCallCenter() {
   const [workEndDate, setWorkEndDate] = useState('');
   const [expandedCampaignIds, setExpandedCampaignIds] = useState<string[]>([]);
   const [page, setPage] = useState(1);
-  const callsListRef = useRef<HTMLElement | null>(null);
   const today = getItalyDate();
   const nextSevenDays = format(addDays(parseISO(today), 7), 'yyyy-MM-dd');
   const workPeriodRange = useMemo(() => getWorkPeriodRange(
@@ -122,7 +121,8 @@ export default function AdminCallCenter() {
     );
   }, [endDate, nextSevenDays, workPeriodRange.end]);
 
-  const loadingHistory = operationalView === 'history';
+  const loadingHistory = showList && operationalView === 'history';
+  const taskQueryKey = loadingHistory ? 'history' : taskWindowEnd;
   useEffect(() => {
     const tasksQuery = query(
       collection(db, 'call_tasks'),
@@ -137,12 +137,14 @@ export default function AdminCallCenter() {
         ...item.data(),
         id: item.id,
       } as CallTask)));
-      setLoading(false);
+      setLoadedQuery(taskQueryKey);
+      setLoadError('');
     }, error => {
       console.error('Error loading call tasks:', error);
-      setLoading(false);
+      setLoadedQuery(taskQueryKey);
+      setLoadError('Non è stato possibile caricare le chiamate.');
     });
-  }, [taskWindowEnd, loadingHistory]);
+  }, [taskWindowEnd, loadingHistory, taskQueryKey]);
 
   useEffect(() => onSnapshot(collection(db, 'campaigns'), snapshot => {
     setCampaigns(snapshot.docs.map(item => ({
@@ -396,9 +398,10 @@ export default function AdminCallCenter() {
       .slice(0, 8);
   }, [enabledTasks, workPeriodRange]);
   const pageCount = Math.max(1, Math.ceil(filteredTasks.length / PAGE_SIZE));
-  const visibleTasks = filteredTasks.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const currentPage = Math.min(page, pageCount);
+  const visibleTasks = filteredTasks.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
-  const showMetricTasks = (view: OperationalView) => {
+  const resetFilters = () => {
     setSearch('');
     setStatus('all');
     setSelectedCategories([]);
@@ -406,11 +409,13 @@ export default function AdminCallCenter() {
     setAssignee('all');
     setStartDate('');
     setEndDate('');
-    setOperationalView(view);
     setPage(1);
-    window.setTimeout(() => {
-      callsListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 0);
+  };
+
+  const showMetricTasks = (view: OperationalView) => {
+    resetFilters();
+    setOperationalView(view);
+    onOpenList();
   };
 
   const exportCalls = () => {
@@ -453,347 +458,178 @@ export default function AdminCallCenter() {
     downloadCSV(csv, `mancinigroup_monitoraggio_chiamate_${new Date().toISOString().slice(0, 10)}.csv`);
   };
 
-  if (loading) {
-    return <div className="py-20 text-center text-slate-500">Caricamento chiamate...</div>;
+  if (loadedQuery !== taskQueryKey) {
+    return <p role="status" className="admin-panel admin-empty">Caricamento chiamate…</p>;
   }
+  if (loadError) return <p role="alert" className="admin-panel admin-empty text-red-700">{loadError}</p>;
 
-  return (
-    <div className="space-y-6">
-      <section className="grid grid-cols-2 xl:grid-cols-5 border border-slate-200 bg-white rounded-lg overflow-hidden">
-        <Metric
-          label="Da lavorare oggi"
-          value={todayCount}
-          icon={<PhoneCall size={18} />}
-          active={operationalView === 'today'}
-          onClick={() => showMetricTasks('today')}
-        />
-        <Metric
-          label="Arretrate ancora valide"
-          value={overdueCount}
-          icon={<Clock3 size={18} />}
-          active={operationalView === 'overdue'}
-          onClick={() => showMetricTasks('overdue')}
-        />
-        <Metric
-          label="Prossimi 7 giorni"
-          value={nextSevenCount}
-          icon={<CalendarClock size={18} />}
-          active={operationalView === 'next7'}
-          onClick={() => showMetricTasks('next7')}
-        />
-        <Metric
-          label="Effettuate nel periodo"
-          value={workedPeriodCount}
-          detail={formatRangeLabel(workPeriodRange.start, workPeriodRange.end)}
-          icon={<CheckCircle2 size={18} />}
-          active={operationalView === 'worked'}
-          onClick={() => showMetricTasks('worked')}
-        />
-        <RatioMetric
-          worked={workedUntilTodayCount}
-          possible={possibleUntilToday.length}
-          detail={`${workedUntilTodayPercent}% fino a oggi`}
-          icon={<PhoneCall size={18} />}
-          workedActive={operationalView === 'workedPossible'}
-          possibleActive={operationalView === 'possible'}
-          onWorkedClick={() => showMetricTasks('workedPossible')}
-          onPossibleClick={() => showMetricTasks('possible')}
-        />
-      </section>
+  const workPeriodControl = <div className="flex flex-wrap items-end gap-3">
+    <label><span className="admin-filter-label">Periodo di lavorazione</span>
+      <Select value={workPeriod} onChange={value => setWorkPeriod(value as WorkPeriod)}>
+        <option value="all">Tutto</option><option value="today">Oggi</option>
+        <option value="week">Questa settimana</option><option value="month">Questo mese</option>
+        <option value="custom">Personalizzato</option>
+      </Select>
+    </label>
+    {workPeriod === 'custom' && <>
+      <label><span className="admin-filter-label">Lavorate dal</span><input className="admin-field" type="date" value={workStartDate} onChange={event => setWorkStartDate(event.target.value)} /></label>
+      <label><span className="admin-filter-label">Lavorate al</span><input className="admin-field" type="date" value={workEndDate} onChange={event => setWorkEndDate(event.target.value)} /></label>
+    </>}
+  </div>;
 
-      <section className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(320px,0.75fr)] gap-4">
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2 text-[#003781]">
-                <BarChart3 size={18} />
-                <h3 className="font-bold text-slate-800">Esploso chiamate possibili</h3>
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Dal {formatDate(CALL_TRACKING_START_DATE)} a oggi, incluse le finestre scadute.
-              </p>
-            </div>
-            <p className="text-sm font-black text-slate-800 whitespace-nowrap">
-              {possibleUntilToday.length} totali
-            </p>
-          </div>
-
-          <div className="mt-4 pt-4 border-t border-slate-100">
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wide mb-2">
-              Periodo analisi chiamate effettuate
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <ViewButton active={workPeriod === 'all'} onClick={() => setWorkPeriod('all')}>
-                Tutto
-              </ViewButton>
-              <ViewButton active={workPeriod === 'today'} onClick={() => setWorkPeriod('today')}>
-                Oggi
-              </ViewButton>
-              <ViewButton active={workPeriod === 'week'} onClick={() => setWorkPeriod('week')}>
-                Settimana
-              </ViewButton>
-              <ViewButton active={workPeriod === 'month'} onClick={() => setWorkPeriod('month')}>
-                Mese
-              </ViewButton>
-              <ViewButton active={workPeriod === 'custom'} onClick={() => setWorkPeriod('custom')}>
-                Personalizzato
-              </ViewButton>
-            </div>
-
-            {workPeriod === 'custom' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
-                <input
-                  type="date"
-                  value={workStartDate}
-                  onChange={event => setWorkStartDate(event.target.value)}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#003781]"
-                  title="Inizio periodo lavorazione"
-                />
-                <input
-                  type="date"
-                  value={workEndDate}
-                  onChange={event => setWorkEndDate(event.target.value)}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#003781]"
-                  title="Fine periodo lavorazione"
-                />
-              </div>
-            )}
-          </div>
-
-          <ProgressBreakdown
-            total={possibleUntilToday.length}
-            segments={possibleBreakdownSegments}
-          />
+  if (!showList) return (
+    <div className="admin-stack">
+      <section className="admin-panel overflow-hidden">
+        <div className="admin-panel-head flex flex-wrap items-center justify-between gap-3">
+          <div><h2>Chiamate da gestire</h2><p>Seleziona un totale per aprire il relativo elenco.</p></div>
+          <button className="admin-primary" onClick={() => showMetricTasks('today')}>Apri elenco chiamate</button>
         </div>
-
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="flex items-center gap-2 text-[#003781]">
-            <Activity size={18} />
-            <h3 className="font-bold text-slate-800">Attività fonti</h3>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Chiamate effettuate nel periodo {formatRangeLabel(workPeriodRange.start, workPeriodRange.end)}.
-          </p>
-
-          <SourceActivity rows={sourceActivity} total={workedPeriodCount} />
+        <div className="grid grid-cols-1 sm:grid-cols-3">
+          <Metric label="Da lavorare oggi" value={todayCount} icon={<PhoneCall size={18} />} onClick={() => showMetricTasks('today')} />
+          <Metric label="Arretrate ancora valide" value={overdueCount} icon={<Clock3 size={18} />} onClick={() => showMetricTasks('overdue')} />
+          <Metric label="Prossimi 7 giorni" value={nextSevenCount} icon={<CalendarClock size={18} />} onClick={() => showMetricTasks('next7')} />
         </div>
       </section>
-
-      <section className="bg-white border border-slate-200 rounded-lg p-4">
-        <div className="flex items-center gap-2 text-[#003781]">
-          <BarChart3 size={18} />
-          <h3 className="font-bold text-slate-800">Performance campagne attive</h3>
-        </div>
-        <p className="text-xs text-slate-500 mt-1">
-          {campaignPerformances.length}{' '}
-          {campaignPerformances.length === 1 ? 'campagna attiva' : 'campagne attive'},
-          {' '}Winback incluso. Seleziona una campagna per aprire i dettagli.
-        </p>
-        <p className="text-xs text-slate-500 mt-2 max-w-4xl">
-          Effettuate include ogni chiamata con un esito registrato, anche da richiamare,
-          non raggiungibile, non gradito e gli altri esiti. Possibili include le chiamate
-          entrate nella finestra operativa dalla data di inizio mostrata per ogni campagna,
-          e comunque non prima del {formatDate(CALL_TRACKING_START_DATE)}.
-        </p>
-
-        <div className="mt-4 space-y-3">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <section className="admin-panel">
+          <div className="admin-panel-head">
+            <h2>Copertura chiamate</h2>
+            <p>Dal {formatDate(CALL_TRACKING_START_DATE)} a oggi.</p>
+          </div>
+          <div className="p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong className="text-2xl tabular-nums">{workedUntilTodayPercent}%</strong>
+              <button className="admin-link" onClick={() => showMetricTasks('workedPossible')}>{workedUntilTodayCount} {workedUntilTodayCount === 1 ? 'effettuata' : 'effettuate'}</button>
+              <button className="admin-link" onClick={() => showMetricTasks('possible')}>{possibleUntilToday.length} {possibleUntilToday.length === 1 ? 'possibile' : 'possibili'}</button>
+            </div>
+            <ProgressBreakdown total={possibleUntilToday.length} segments={possibleBreakdownSegments} />
+          </div>
+        </section>
+        <section className="admin-panel">
+          <div className="admin-panel-head flex flex-wrap items-center justify-between gap-3">
+            <h2>Chiamate effettuate per fonte</h2>
+            <button className="admin-button" onClick={() => showMetricTasks('worked')}>{workedPeriodCount} {workedPeriodCount === 1 ? 'effettuata' : 'effettuate'}</button>
+          </div>
+          <div className="p-4">{workPeriodControl}<SourceActivity rows={sourceActivity} total={workedPeriodCount} /></div>
+        </section>
+      </div>
+      <section className="admin-panel">
+        <div className="admin-panel-head"><h2>Campagne attive</h2><p>Apri una campagna per vedere la copertura e il dettaglio per fonte.</p></div>
+        <div className="p-4 space-y-2">
           {campaignPerformances.map(performance => {
             const expanded = expandedCampaignIds.includes(performance.campaign.id);
-
-            return (
-              <CampaignPerformanceCard
-                key={performance.campaign.id}
-                performance={performance}
-                expanded={expanded}
-                onToggle={() => setExpandedCampaignIds(previous =>
-                  expanded
-                    ? previous.filter(id => id !== performance.campaign.id)
-                    : [...previous, performance.campaign.id]
-                )}
-              />
-            );
+            return <CampaignPerformanceCard key={performance.campaign.id} performance={performance} expanded={expanded}
+              onToggle={() => setExpandedCampaignIds(expanded ? [] : [performance.campaign.id])} />;
           })}
         </div>
       </section>
+    </div>
+  );
 
-      <section
-        ref={callsListRef}
-        className="bg-white border border-slate-200 rounded-lg p-4 scroll-mt-4"
-      >
-        <div className="mb-4">
-          <h3 className="font-bold text-slate-800">Elenco chiamate</h3>
-          <p className="text-xs text-slate-500 mt-1">
-            {getOperationalViewLabel(operationalView)} · {filteredTasks.length} risultati
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-2 mb-4">
-          <ViewButton
-            active={operationalView === 'today'}
-            onClick={() => setOperationalView('today')}
-          >
-            Oggi
-          </ViewButton>
-          <ViewButton
-            active={operationalView === 'next7'}
-            onClick={() => setOperationalView('next7')}
-          >
-            Prossimi 7 giorni
-          </ViewButton>
-          <ViewButton
-            active={operationalView === 'active'}
-            onClick={() => setOperationalView('active')}
-          >
-            Tutte le attive
-          </ViewButton>
-          <ViewButton
-            active={operationalView === 'worked'}
-            onClick={() => setOperationalView('worked')}
-          >
-            Effettuate nel periodo
-          </ViewButton>
-          <ViewButton
-            active={operationalView === 'history'}
-            onClick={() => setOperationalView('history')}
-          >
-            Storico e scadute
-          </ViewButton>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-          <label className="relative md:col-span-2">
-            <Search
-              size={17}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-            />
-            <input
-              value={search}
-              onChange={event => setSearch(event.target.value)}
-              placeholder="Cerca cliente, telefono, polizza o targa"
-              className="w-full border border-slate-300 rounded-lg pl-10 pr-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#003781]"
-            />
+  const hasFilters = Boolean(search || status !== 'all' || selectedCategories.length || source !== 'all' ||
+    assignee !== 'all' || startDate || endDate);
+  return (
+    <div className="admin-stack">
+      <section className="admin-panel">
+        <div className="admin-toolbar">
+          <label><span>Vista</span>
+            <Select value={operationalView} onChange={value => setOperationalView(value as OperationalView)}>
+              {OPERATIONAL_VIEWS.map(view => <option key={view} value={view}>{getOperationalViewLabel(view)}</option>)}
+            </Select>
           </label>
-
-          <Select value={status} onChange={value => setStatus(value as CallStatusId | 'all')}>
-            <option value="all">Tutti gli stati</option>
-            {CALL_STATUSES.map(item => (
-              <option key={item.id} value={item.id}>{item.label}</option>
-            ))}
-          </Select>
-
-          <CallCategoryFilter
-            selected={selectedCategories}
-            onChange={setSelectedCategories}
-            campaigns={campaignOptions}
-          />
-
-          <Select value={source} onChange={setSource}>
-            <option value="all">Tutte le fonti</option>
-            {sources.map(([code, label]) => (
-              <option key={code} value={code}>{label}</option>
-            ))}
-          </Select>
-
-          <Select value={assignee} onChange={setAssignee}>
-            <option value="all">Tutti gli assegnatari</option>
-            {assignees.map(name => <option key={name} value={name}>{name}</option>)}
-          </Select>
-
-          <input
-            type="date"
-            value={startDate}
-            onChange={event => setStartDate(event.target.value)}
-            className="border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#003781]"
-            title="Data iniziale"
-          />
-          <input
-            type="date"
-            value={endDate}
-            onChange={event => setEndDate(event.target.value)}
-            className="border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#003781]"
-            title="Data finale"
-          />
+          {operationalView === 'worked' && workPeriodControl}
+          <label className="flex-1 min-w-[min(100%,17rem)]"><span>Cerca chiamate</span>
+            <div className="relative">
+              <Search size={17} className="absolute left-3 top-3 text-slate-500" aria-hidden="true" />
+              <input value={search} onChange={event => setSearch(event.target.value)}
+                placeholder="Cliente, telefono, polizza o targa" className="admin-field admin-search-field w-full" />
+            </div>
+          </label>
+          {hasFilters && <button type="button" onClick={resetFilters} className="admin-button">Azzera filtri</button>}
         </div>
-
-        <div className="mt-4 flex justify-end">
-          <button
-            type="button"
-            onClick={exportCalls}
-            disabled={filteredTasks.length === 0}
-            className="flex items-center gap-2 bg-[#003781] text-white px-4 py-2 rounded-lg text-sm font-bold disabled:opacity-40"
-          >
-            <Download size={17} />
-            Esporta CSV
-          </button>
-        </div>
+        <details className="border-t border-slate-200">
+          <summary className="admin-link m-2"><SlidersHorizontal size={16} aria-hidden="true" /> Filtri {hasFilters ? '· attivi' : ''}</summary>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 px-4 pb-4 [&_select]:w-full">
+            <label><span className="admin-filter-label">Stato</span>
+              <Select value={status} onChange={value => setStatus(value as CallStatusId | 'all')}>
+                <option value="all">Tutti gli stati</option>
+                {CALL_STATUSES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </Select>
+            </label>
+            <div><p className="admin-filter-label">Categoria</p><CallCategoryFilter selected={selectedCategories} onChange={setSelectedCategories} campaigns={campaignOptions} /></div>
+            <label><span className="admin-filter-label">Fonte</span>
+              <Select value={source} onChange={setSource}>
+                <option value="all">Tutte le fonti</option>
+                {sources.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+              </Select>
+            </label>
+            <label><span className="admin-filter-label">Assegnatario</span>
+              <Select value={assignee} onChange={setAssignee}>
+                <option value="all">Tutti gli assegnatari</option>
+                {assignees.map(name => <option key={name} value={name}>{name}</option>)}
+              </Select>
+            </label>
+            <label><span className="admin-filter-label">Data chiamata dal</span><input type="date" value={startDate} onChange={event => setStartDate(event.target.value)} className="admin-field w-full" /></label>
+            <label><span className="admin-filter-label">Data chiamata al</span><input type="date" value={endDate} onChange={event => setEndDate(event.target.value)} className="admin-field w-full" /></label>
+          </div>
+        </details>
       </section>
-
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1100px] text-sm">
-            <thead className="bg-slate-50 text-slate-500">
-              <tr>
-                {['Data', 'Effettuata', 'Cliente', 'Categoria', 'Fonte', 'Stato', 'Assegnatario', 'Dettagli'].map(label => (
-                  <th key={label} className="text-left px-4 py-3 font-bold">{label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
+      <section className="admin-panel overflow-hidden">
+        <div className="admin-panel-head flex flex-wrap items-center justify-between gap-3">
+          <h2 aria-live="polite">{filteredTasks.length.toLocaleString('it-IT')} {filteredTasks.length === 1 ? 'chiamata' : 'chiamate'}</h2>
+          <button type="button" onClick={exportCalls} disabled={!filteredTasks.length} className="admin-button"><Download size={16} /> Esporta CSV</button>
+        </div>
+        {startDate && endDate && startDate > endDate && <p role="alert" className="admin-empty text-red-700">La data finale deve essere uguale o successiva a quella iniziale.</p>}
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Tabella chiamate">
+          <table className="admin-table min-w-[640px]">
+            <thead><tr>{['Cliente', 'Data chiamata', 'Categoria e fonte', 'Stato', 'Dettagli'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+            <tbody>
               {visibleTasks.map(task => (
                 <tr key={task.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 whitespace-nowrap font-semibold text-slate-700">
-                    {formatDate(getTaskEffectiveDate(task))}
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap text-slate-600">
-                    {formatDate(getTaskWorkedDate(task))}
-                  </td>
-                  <td className="px-4 py-3">
-                    <p className="font-bold text-slate-800">{task.clientName}</p>
-                    <p className="text-xs text-slate-500">{task.phone || 'Telefono assente'}</p>
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">{getTaskCategoryLabel(task)}</td>
-                  <td className="px-4 py-3">
-                    <p className="font-semibold text-slate-700">{task.sourceCode}</p>
-                    <p className="text-xs text-slate-500 max-w-48">{task.sourceName}</p>
-                  </td>
-                  <td className="px-4 py-3">
-                    {shouldShowExpiredBadge(task, today)
-                      ? <ExpiredBadge beforeTracking={isTaskBeforeTrackingStart(task)} />
-                      : <StatusBadge status={task.status} />}
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">
-                    {task.assignedToName || 'Non assegnata'}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-slate-500">
-                    <div className="space-y-1">
-                      <p>
-                        {[
-                          task.policyNumber,
-                          task.policyType,
-                          task.vehiclePlate,
-                          task.autoPremium ? `Premio auto ${formatPremium(task.autoPremium)}` : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ') || '—'}
-                      </p>
-                      {task.fiscalCode && (
-                        <p><strong>Codice fiscale:</strong> {task.fiscalCode}</p>
-                      )}
-                      {task.category === 'winback' && task.exitDate && (
-                        <p><strong>Uscita:</strong> {formatDate(task.exitDate)}</p>
-                      )}
-                      {task.category === 'winback' && task.lastGrossPremium && (
+                  <th scope="row">
+                    <p>{task.clientName}</p>
+                    <p className="text-sm text-slate-600 font-normal">{task.phone || 'Telefono assente'}</p>
+                  </th>
+                  <td className="whitespace-nowrap">{formatDate(getTaskEffectiveDate(task))}</td>
+                  <td><p>{getTaskCategoryLabel(task)}</p><p className="text-sm text-slate-600">{task.sourceCode} · {task.sourceName}</p></td>
+                  <td>{shouldShowExpiredBadge(task, today)
+                    ? <ExpiredBadge beforeTracking={isTaskBeforeTrackingStart(task)} />
+                    : <StatusBadge status={task.status} />}</td>
+                  <td>
+                    <details>
+                      <summary className="admin-link">Vedi dettagli<span className="sr-only"> di {task.clientName}</span></summary>
+                      <div className="space-y-1 min-w-42 py-2 text-sm text-slate-600">
+                        <p><strong>Effettuata:</strong> {formatDate(getTaskWorkedDate(task))}</p>
+                        <p><strong>Assegnatario:</strong> {task.assignedToName || 'Non assegnata'}</p>
                         <p>
-                          <strong>Premio lordo annualizzato:</strong> {formatPremium(task.lastGrossPremium)}
+                          {[
+                            task.policyNumber,
+                            task.policyType,
+                            task.vehiclePlate,
+                            task.autoPremium ? `Premio auto ${formatPremium(task.autoPremium)}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ') || '—'}
                         </p>
-                      )}
-                      {task.category === 'scadenza_rata' && task.eventDate && (
-                        <p><strong>Scadenza rata:</strong> {formatDate(task.eventDate)}</p>
-                      )}
-                      {task.category === 'scadenza_annuale' && task.eventDate && (
-                        <p><strong>Scadenza annuale:</strong> {formatDate(task.eventDate)}</p>
-                      )}
-                    </div>
+                        {task.fiscalCode && (
+                          <p><strong>Codice fiscale:</strong> {task.fiscalCode}</p>
+                        )}
+                        {task.category === 'winback' && task.exitDate && (
+                          <p><strong>Uscita:</strong> {formatDate(task.exitDate)}</p>
+                        )}
+                        {task.category === 'winback' && task.lastGrossPremium && (
+                          <p>
+                            <strong>Premio lordo annualizzato:</strong> {formatPremium(task.lastGrossPremium)}
+                          </p>
+                        )}
+                        {task.category === 'scadenza_rata' && task.eventDate && (
+                          <p><strong>Scadenza rata:</strong> {formatDate(task.eventDate)}</p>
+                        )}
+                        {task.category === 'scadenza_annuale' && task.eventDate && (
+                          <p><strong>Scadenza annuale:</strong> {formatDate(task.eventDate)}</p>
+                        )}
+                      </div>
+                    </details>
                   </td>
                 </tr>
               ))}
@@ -808,21 +644,21 @@ export default function AdminCallCenter() {
         {filteredTasks.length > PAGE_SIZE && (
           <div className="p-4 border-t border-slate-200 flex items-center justify-between">
             <p className="text-xs text-slate-500">
-              Pagina {page} di {pageCount}
+              Pagina {currentPage} di {pageCount}
             </p>
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setPage(value => Math.max(1, value - 1))}
-                disabled={page === 1}
+                onClick={() => setPage(currentPage - 1)}
+                disabled={currentPage === 1}
                 className="px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:opacity-40"
               >
                 Indietro
               </button>
               <button
                 type="button"
-                onClick={() => setPage(value => Math.min(pageCount, value + 1))}
-                disabled={page === pageCount}
+                onClick={() => setPage(currentPage + 1)}
+                disabled={currentPage === pageCount}
                 className="px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:opacity-40"
               >
                 Avanti
@@ -835,89 +671,13 @@ export default function AdminCallCenter() {
   );
 }
 
-function Metric({
-  label,
-  value,
-  icon,
-  detail,
-  active,
-  onClick,
-}: {
-  label: string;
-  value: React.ReactNode;
-  icon: React.ReactNode;
-  detail?: string;
-  active: boolean;
-  onClick: () => void;
+function Metric({ label, value, icon, onClick }: {
+  label: string; value: number; icon: React.ReactNode; onClick: () => void;
 }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`p-4 border-r border-b xl:border-b-0 border-slate-200 last:border-r-0 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#003781] ${
-        active ? 'bg-blue-50' : 'bg-white hover:bg-slate-50'
-      }`}
-    >
-      <div className="text-[#003781]">{icon}</div>
-      <p className="text-2xl font-black text-slate-800 mt-2">{value}</p>
-      <p className="text-xs font-bold text-slate-500">{label}</p>
-      {detail && <p className="text-[11px] text-slate-400 mt-1">{detail}</p>}
-    </button>
-  );
-}
-
-function RatioMetric({
-  worked,
-  possible,
-  icon,
-  detail,
-  workedActive,
-  possibleActive,
-  onWorkedClick,
-  onPossibleClick,
-}: {
-  worked: number;
-  possible: number;
-  icon: React.ReactNode;
-  detail: string;
-  workedActive: boolean;
-  possibleActive: boolean;
-  onWorkedClick: () => void;
-  onPossibleClick: () => void;
-}) {
-  return (
-    <div className="p-4 border-r border-b xl:border-b-0 border-slate-200 last:border-r-0 bg-white">
-      <div className="text-[#003781]">{icon}</div>
-      <div className="flex items-baseline gap-1 mt-2 text-2xl font-black">
-        <button
-          type="button"
-          onClick={onWorkedClick}
-          aria-pressed={workedActive}
-          className={`rounded px-1 -ml-1 focus:outline-none focus:ring-2 focus:ring-[#003781] ${
-            workedActive ? 'bg-[#003781] text-white' : 'text-slate-800 hover:bg-blue-50'
-          }`}
-          title="Mostra le chiamate effettuate fino a oggi"
-        >
-          {worked}
-        </button>
-        <span className="text-slate-400">/</span>
-        <button
-          type="button"
-          onClick={onPossibleClick}
-          aria-pressed={possibleActive}
-          className={`rounded px-1 focus:outline-none focus:ring-2 focus:ring-[#003781] ${
-            possibleActive ? 'bg-[#003781] text-white' : 'text-slate-800 hover:bg-blue-50'
-          }`}
-          title="Mostra tutte le chiamate possibili fino a oggi"
-        >
-          {possible}
-        </button>
-      </div>
-      <p className="text-xs font-bold text-slate-500">Effettuate / possibili</p>
-      <p className="text-[11px] text-slate-400 mt-1">{detail}</p>
-    </div>
-  );
+  return <button type="button" onClick={onClick} className="text-left px-4 py-3 border-b sm:border-b-0 sm:border-r last:border-0 border-slate-200 hover:bg-blue-50">
+    <span className="flex items-center gap-2 text-sm font-semibold text-[#003781]">{icon}{label}</span>
+    <strong className="block mt-1 text-2xl tabular-nums">{value.toLocaleString('it-IT')}</strong>
+  </button>;
 }
 
 function ProgressBreakdown({
@@ -1160,30 +920,6 @@ function CampaignMetric({
   );
 }
 
-function ViewButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`px-3 py-2 rounded-lg text-xs font-bold border ${
-        active
-          ? 'bg-[#003781] text-white border-[#003781]'
-          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
 function Select({
   value,
   onChange,
@@ -1197,7 +933,7 @@ function Select({
     <select
       value={value}
       onChange={event => onChange(event.target.value)}
-      className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#003781]"
+      className="admin-field"
     >
       {children}
     </select>
@@ -1347,12 +1083,6 @@ function shouldShowExpiredBadge(task: CallTask, today: string): boolean {
     (isTaskExpired(task, today) || isTaskBeforeTrackingStart(task));
 }
 
-function formatRangeLabel(start: string, end: string): string {
-  if (!start && !end) return '';
-  if (start === end) return formatDate(start);
-  return `${formatDate(start)} - ${formatDate(end)}`;
-}
-
 function getPercent(value: number, total: number): number {
   if (total <= 0) return 0;
   return Math.round((value / total) * 100);
@@ -1429,14 +1159,14 @@ function getCampaignKindLabel(campaign: Campaign): string {
 
   if (campaign.campaignKind === 'annualExpirations') {
     const timing = typeof campaign.daysBeforeExpiration === 'number'
-      ? ` · ${campaign.daysBeforeExpiration} giorni prima della scadenza`
+      ? ` · ${campaign.daysBeforeExpiration} ${campaign.daysBeforeExpiration === 1 ? 'giorno' : 'giorni'} prima della scadenza`
       : '';
     return `Scadenze annuali${timing} · dal ${formatDate(getCampaignOperationalStartDate(campaign))}`;
   }
 
   if (campaign.campaignKind === 'newClients' || !campaign.campaignKind) {
     const timing = typeof campaign.monthsAfterStart === 'number'
-      ? ` · ${campaign.monthsAfterStart} mesi dall’inizio rapporto`
+      ? ` · ${campaign.monthsAfterStart} ${campaign.monthsAfterStart === 1 ? 'mese' : 'mesi'} dall’inizio rapporto`
       : '';
     return `Nuovi clienti${timing} · dal ${formatDate(getCampaignOperationalStartDate(campaign))}`;
   }

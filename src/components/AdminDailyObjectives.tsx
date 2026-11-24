@@ -1,124 +1,67 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { collection, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
-import {
-  Check,
-  Minus,
-  Plus,
-  Save,
-  Target,
-  Users,
-} from 'lucide-react';
-import {
-  DailyObjectives,
-  UserProfile,
-  createEmptyDailyObjectives,
-} from '../constants';
+import { useEffect, useState } from 'react';
+import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { Save } from 'lucide-react';
+import { createEmptyDailyObjectives, type DailyObjectives, type UserProfile } from '../constants';
 import { auth, db } from '../firebase';
-import {
-  getReportCategoryIcon,
-  useReportCategories,
-} from '../reportCatalog';
+import { hasNegotiationsAccess } from '../negotiationModel';
+import { PILOT_REPORT_CATEGORIES, PILOT_REPORT_SECTIONS, PILOT_RETIRED_CATEGORIES } from '../pilotReportCatalog';
+import { getReportCategoryIcon, useReportCategories, type ReportCategory } from '../reportCatalog';
+import { CurrentReportRows, ReportAreaPicker } from './AdminReporting';
 
-export default function AdminDailyObjectives() {
-  const [objectives, setObjectives] = useState<DailyObjectives>(
-    createEmptyDailyObjectives
-  );
-  const [users, setUsers] = useState<UserProfile[]>([]);
+export default function AdminDailyObjectives({ employees }: { employees: UserProfile[] }) {
+  const [objectives, setObjectives] = useState<DailyObjectives | null>(null);
   const [selectedTarget, setSelectedTarget] = useState('all');
+  const [sectionId, setSectionId] = useState(PILOT_REPORT_SECTIONS[0].id);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
-  const { categories, sections, loading: categoriesLoading } = useReportCategories();
+  const { categories, loading } = useReportCategories();
+  const target = employees.find(employee => employee.uid === selectedTarget);
+  const targetId = target?.uid ?? 'all';
+  const usesTraditionalReport = Boolean(target && !hasNegotiationsAccess(target.email));
 
-  useEffect(() => onSnapshot(collection(db, 'users'), snapshot => {
-    setUsers(
-      snapshot.docs
-        .map(item => item.data() as UserProfile)
-        .filter(user => user.role === 'employee')
-        .sort((first, second) => first.name.localeCompare(second.name, 'it'))
-    );
-  }), []);
-
-  useEffect(() => onSnapshot(
-    doc(db, 'daily_objectives', 'current'),
-    snapshot => {
+  useEffect(() => {
+    if (loading) return;
+    return onSnapshot(doc(db, 'daily_objectives', 'current'), snapshot => {
       const stored = snapshot.exists()
-        ? snapshot.data() as Partial<DailyObjectives> & Record<string, unknown>
-        : {};
-      const baseValues = {
-        ...(stored.values || {}),
-        ...Object.fromEntries(
-          categories
-            .filter(category => typeof stored[category.id] === 'number')
-            .map(category => [category.id, stored[category.id] as number])
-        ),
-      };
-
+        ? snapshot.data() as Partial<DailyObjectives> & Record<string, unknown> : {};
+      const baseValues = { ...stored.values };
+      for (const { id } of [...categories, ...PILOT_REPORT_CATEGORIES, ...PILOT_RETIRED_CATEGORIES]) {
+        if (typeof stored[id] === 'number') baseValues[id] = stored[id];
+      }
       setObjectives({
         ...createEmptyDailyObjectives(),
         enabled: stored.enabled === true,
         values: baseValues,
         byUser: stored.byUser || {},
-        updatedBy: stored.updatedBy,
-        updatedAt: stored.updatedAt,
       });
-    }
-  ), [categories]);
+      setLoadError('');
+    }, () => setLoadError('Non è stato possibile caricare gli obiettivi.'));
+  }, [categories, loading]);
 
-  useEffect(() => {
-    if (
-      selectedTarget !== 'all' &&
-      !users.some(user => user.uid === selectedTarget)
-    ) {
-      setSelectedTarget('all');
-    }
-  }, [selectedTarget, users]);
+  if (loadError) return <p role="alert" className="admin-panel admin-empty text-red-700">{loadError}</p>;
+  if (!objectives) return <p role="status" className="admin-panel admin-empty">Caricamento obiettivi…</p>;
 
-  const selectedTargetValues = useMemo(
-    () => getObjectiveValuesForTarget(objectives, selectedTarget),
-    [objectives, selectedTarget]
-  );
+  const personal = objectives.byUser[targetId];
+  const values = personal?.values ?? objectives.values;
+  const hasOverrides = Object.keys(objectives.byUser).length > 0;
 
-  const selectedTargetName = selectedTarget === 'all'
-    ? 'tutte le fonti'
-    : users.find(user => user.uid === selectedTarget)?.name || 'fonte selezionata';
+  function objectiveInput(category: ReportCategory, area: string) {
+    return <input type="number" min="0" step="1" inputMode="numeric" className="admin-field w-20 text-right"
+      aria-label={`Obiettivo ${category.label}, ${area}`}
+      value={values[category.id] || 0} disabled={saving}
+      onChange={event => {
+        if (!objectives) return;
+        const nextValues = { ...values, [category.id]: Math.max(0, Math.floor(Number(event.target.value) || 0)) };
+        setSaved(false);
+        setObjectives(targetId === 'all' ? { ...objectives, values: nextValues }
+          : { ...objectives, byUser: { ...objectives.byUser, [targetId]: { ...personal, values: nextValues } } });
+      }} />;
+  }
 
-  const updateObjective = (categoryId: string, value: number) => {
-    setSaved(false);
-    setObjectives(previous => ({
-      ...previous,
-      ...(selectedTarget === 'all'
-        ? {
-            values: {
-              ...previous.values,
-              [categoryId]: Math.max(0, Math.floor(value || 0)),
-            },
-          }
-        : {
-            byUser: {
-              ...(previous.byUser || {}),
-              [selectedTarget]: {
-                ...(previous.byUser?.[selectedTarget] || {}),
-                values: {
-                  ...getObjectiveValuesForTarget(previous, selectedTarget),
-                  [categoryId]: Math.max(0, Math.floor(value || 0)),
-                },
-              },
-            },
-          }),
-    }));
-  };
-
-  const applySameObjectivesToAllSources = () => {
-    setSaved(false);
-    setSelectedTarget('all');
-    setObjectives(previous => ({
-      ...previous,
-      byUser: {},
-    }));
-  };
-
-  const saveObjectives = async () => {
+  async function save() {
+    if (!objectives || saving) return;
     setSaving(true);
     setSaved(false);
     setError('');
@@ -126,7 +69,7 @@ export default function AdminDailyObjectives() {
       await setDoc(doc(db, 'daily_objectives', 'current'), {
         enabled: objectives.enabled,
         values: objectives.values,
-        byUser: objectives.byUser || {},
+        byUser: objectives.byUser,
         updatedBy: auth.currentUser?.displayName || auth.currentUser?.email || 'Agente',
         updatedAt: serverTimestamp(),
       });
@@ -137,226 +80,56 @@ export default function AdminDailyObjectives() {
     } finally {
       setSaving(false);
     }
-  };
+  }
 
-  const activeCount = categories
-    .filter(category => (selectedTargetValues[category.id] || 0) > 0).length;
-
-  return (
-    <div className="space-y-5">
-      <section className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="p-2.5 bg-blue-50 text-[#003781] rounded-lg">
-            <Target size={22} />
-          </div>
-          <div>
-            <h3 className="font-bold text-slate-800">Obiettivi giornalieri Front Line</h3>
-            <p className="text-sm text-slate-500 mt-1">
-              Imposta obiettivi generali o personalizzati per singola fonte.
-            </p>
-          </div>
-        </div>
-
-        <label className="flex items-center gap-3 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 cursor-pointer">
-          <span className="text-right">
-            <strong className="block text-sm text-slate-700">
-              {objectives.enabled ? 'Obiettivi attivi' : 'Obiettivi disattivati'}
-            </strong>
-            <span className="block text-xs text-slate-500">
-              {activeCount} voci configurate per {selectedTargetName}
-            </span>
-          </span>
-          <span className={`relative w-11 h-6 rounded-full transition-colors ${
-            objectives.enabled ? 'bg-[#003781]' : 'bg-slate-300'
-          }`}>
-            <input
-              type="checkbox"
-              checked={objectives.enabled}
-              onChange={event => {
-                setSaved(false);
-                setObjectives(previous => ({
-                  ...previous,
-                  enabled: event.target.checked,
-                }));
-              }}
-              className="sr-only"
-            />
-            <span className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-              objectives.enabled ? 'translate-x-6' : 'translate-x-1'
-            }`} />
-          </span>
-        </label>
-      </section>
-
-      <section className="bg-white border border-slate-200 rounded-lg p-5">
-        <div className="mb-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="p-2 bg-blue-50 text-[#003781] rounded-lg">
-              <Users size={19} />
-            </div>
-            <div>
-              <h3 className="font-bold text-slate-800">Destinatario obiettivi</h3>
-              <p className="text-sm text-slate-500 mt-1">
-                Se una fonte non ha obiettivi personali, usa quelli di “tutte le fonti”.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={applySameObjectivesToAllSources}
-            className="px-3 py-2 rounded-lg text-xs font-bold border border-slate-200 text-slate-600 hover:bg-slate-50"
-          >
-            Applica uguale a tutte le fonti
-          </button>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setSelectedTarget('all')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-              selectedTarget === 'all'
-                ? 'bg-[#003781] text-white border-[#003781]'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            Tutte le fonti
-          </button>
-          {users.map(user => (
-            <button
-              key={user.uid}
-              type="button"
-              onClick={() => setSelectedTarget(user.uid)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-                selectedTarget === user.uid
-                  ? 'bg-[#003781] text-white border-[#003781]'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              {user.name}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {categoriesLoading && (
-        <div className="py-10 text-center text-slate-500">
-          Caricamento voci...
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
-        {sections.map(section => (
-          <section
-            key={section.id}
-            className="bg-white border border-slate-200 rounded-lg overflow-hidden"
-          >
-            <div className="px-3 py-2.5 bg-slate-50 border-b border-slate-200 min-h-11 flex items-center">
-              <h3 className="text-xs font-bold text-slate-700 uppercase">
-                {section.title}
-              </h3>
-            </div>
-
-            <div className="divide-y divide-slate-100">
-              {section.categories.map(category => {
-                const value = selectedTargetValues[category.id] || 0;
-                const CategoryIcon = getReportCategoryIcon(category.iconKey);
-                return (
-                  <div
-                    key={category.id}
-                    className={`px-3 py-2 flex items-center justify-between gap-2 ${
-                      value > 0 ? 'bg-blue-50/30' : ''
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className={`p-1.5 rounded-md bg-slate-100 shrink-0 ${category.color}`}>
-                        <CategoryIcon size={17} />
-                      </div>
-                      <div className="min-w-0">
-                        <span className="block text-sm font-medium text-slate-700 leading-tight">
-                          {category.label}
-                        </span>
-                        <span className={`text-[10px] font-semibold ${
-                          value > 0 ? 'text-[#003781]' : 'text-slate-400'
-                        }`}>
-                          {value > 0 ? 'Visibile nel Front Line' : 'Non mostrato'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center bg-slate-100 rounded-lg p-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => updateObjective(category.id, value - 1)}
-                        disabled={value === 0}
-                        className="p-1.5 hover:bg-white hover:text-red-600 rounded-md disabled:opacity-30"
-                        title={`Diminuisci ${category.label}`}
-                      >
-                        <Minus size={16} />
-                      </button>
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={value}
-                        onChange={event => updateObjective(
-                          category.id,
-                          Number(event.target.value)
-                        )}
-                        className="w-10 text-center font-bold text-sm bg-transparent outline-none"
-                        aria-label={`Obiettivo ${category.label}`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => updateObjective(category.id, value + 1)}
-                        className="p-1.5 hover:bg-white hover:text-emerald-600 rounded-md"
-                        title={`Aumenta ${category.label}`}
-                      >
-                        <Plus size={16} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        ))}
+  return <div className="admin-stack">
+    <section className="admin-panel admin-toolbar">
+      <label><span>Destinatario</span>
+        <select className="admin-field" value={targetId} disabled={saving} onChange={event => {
+          setSelectedTarget(event.target.value);
+          const employee = employees.find(item => item.uid === event.target.value);
+          setSectionId(employee && !hasNegotiationsAccess(employee.email) ? 'legacy' : PILOT_REPORT_SECTIONS[0].id);
+        }}>
+          <option value="all">Tutti i dipendenti</option>
+          {[...employees].sort((a, b) => a.name.localeCompare(b.name, 'it')).map(employee => <option value={employee.uid} key={employee.uid}>{employee.name}</option>)}
+        </select>
+      </label>
+      <label className="flex items-center gap-2 min-h-10 font-semibold">
+        <input type="checkbox" className="size-4 accent-allianz-blue" checked={objectives.enabled} disabled={saving} onChange={event => {
+          setSaved(false);
+          setObjectives({ ...objectives, enabled: event.target.checked });
+        }} />
+        Attiva gli obiettivi in Front Line
+      </label>
+    </section>
+    <p className="admin-description">{target ? personal ? 'Stai modificando gli obiettivi personalizzati di questo dipendente.' : 'Questo dipendente eredita gli obiettivi comuni. Modifica un valore per personalizzarli.'
+      : 'Gli obiettivi comuni si applicano ai dipendenti senza una configurazione personale.'} Imposta un valore superiore a zero per mostrare la voce in Front Line.</p>
+    <ReportAreaPicker value={sectionId} onChange={setSectionId} legacy={targetId === 'all' || usesTraditionalReport} />
+    <section className="admin-panel overflow-hidden">
+      {sectionId === 'legacy' ? <>
+        <div className="admin-panel-head"><h2>Voci tradizionali</h2><p>Obiettivi per i dipendenti che usano la rendicontazione tradizionale.</p></div>
+        {categories.map(category => {
+          const Icon = getReportCategoryIcon(category.iconKey);
+          return <div key={category.id} className="admin-data-row"><Icon size={18} className="text-allianz-blue shrink-0" />
+            <strong className="flex-1">{category.label}</strong>{objectiveInput(category, 'Voci tradizionali')}
+          </div>;
+        })}
+      </> : <CurrentReportRows sectionId={sectionId} renderAction={category =>
+        objectiveInput(category, PILOT_REPORT_SECTIONS.find(section => section.id === sectionId)?.title ?? '')} />}
+    </section>
+    <div className="admin-panel admin-toolbar sticky bottom-2 shadow-md">
+      <div className="text-sm" aria-live="polite">
+        {error ? <p className="text-red-700">{error}</p> : saved ? <p className="text-emerald-800">Obiettivi salvati.</p>
+          : <p className="text-slate-600">Salva per pubblicare le modifiche in Front Line.</p>}
       </div>
-
-      <div className="sticky bottom-4 bg-white border border-slate-200 rounded-lg p-3 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          {error && <p className="text-sm text-red-600">{error}</p>}
-          {!error && saved && (
-            <p className="text-sm text-emerald-700 flex items-center gap-2">
-              <Check size={16} />
-              Obiettivi salvati.
-            </p>
-          )}
-          {!error && !saved && (
-            <p className="text-xs text-slate-500">
-              Salva per rendere effettive le modifiche nel Front Line.
-            </p>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={saveObjectives}
-          disabled={saving}
-          className="bg-[#003781] text-white px-5 py-2.5 rounded-lg text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
-        >
-          <Save size={17} />
-          {saving ? 'Salvataggio...' : 'Salva obiettivi'}
-        </button>
+      <div className="flex flex-wrap gap-2">
+        {hasOverrides && targetId === 'all' && <button className="admin-button" disabled={saving} onClick={() => {
+          if (!window.confirm('Rimuovere tutte le configurazioni personali? La modifica sarà effettiva dopo il salvataggio.')) return;
+          setSaved(false);
+          setObjectives({ ...objectives, byUser: {} });
+        }}>Ripristina obiettivi comuni per tutti</button>}
+        <button className="admin-primary" disabled={saving} onClick={save}><Save size={17} />{saving ? 'Salvataggio…' : 'Salva obiettivi'}</button>
       </div>
     </div>
-  );
-}
-
-function getObjectiveValuesForTarget(
-  objectives: DailyObjectives,
-  target: string,
-): Record<string, number> {
-  if (target === 'all') return objectives.values || {};
-  return objectives.byUser?.[target]?.values || objectives.values || {};
+  </div>;
 }

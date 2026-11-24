@@ -10,6 +10,7 @@ import {
 import { auth } from '../firebase';
 import { isAuthorizedEmail } from '../constants';
 import { Loader2 } from 'lucide-react';
+import BrandLogo from './BrandLogo';
 
 export default function Login({ initialError = '' }: { initialError?: string }) {
   const [isLogin, setIsLogin] = useState(true);
@@ -81,9 +82,9 @@ export default function Login({ initialError = '' }: { initialError?: string }) 
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-xl overflow-hidden border border-slate-200">
-        <div className="bg-[#003781] p-8 text-center">
-          <h1 className="text-2xl font-bold text-white uppercase tracking-wider">ManciniGroup</h1>
-          <p className="text-blue-100 mt-2">Front Line Reporting</p>
+        <div className="bg-[#003781] px-8 py-6">
+          <BrandLogo className="w-52 max-w-full" />
+          <h1 className="mt-3 text-sm font-semibold text-blue-100">Front Line Reporting</h1>
         </div>
         
         <div className="p-8">
