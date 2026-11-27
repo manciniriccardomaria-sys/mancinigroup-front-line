@@ -154,6 +154,43 @@ test('a company proposal saves only company details and increments the report on
   await assert.rejects(service.saveVitarivDelivery({ ...input, categoryId: 'vitarivConsegna' }), /persona fisica/);
 });
 
+test('Motor stores normalized vehicle details on the proposal and supports searching by plate', async () => {
+  reset();
+  const input = {
+    ...proposal(), categoryId: 'prevMotorSe', proposalLabel: 'Motor',
+    vehiclePlate: ' ab-123 cd ', coverageStartDate: '2028-02-29',
+  };
+  await service.saveNegotiation(input);
+  await service.saveNegotiation(input);
+
+  const motor = globalThis.negotiationStore['negotiation_test_deals/' + input.id];
+  assert.equal(motor.vehiclePlate, 'AB123CD');
+  assert.equal(motor.coverageStartDate, '2028-02-29');
+  assert.equal(motor.proposalDate, getItalyDate());
+  const savedCustomer = globalThis.negotiationStore['negotiation_test_customers/riccardo_' + customer.fiscalCode];
+  assert.equal('vehiclePlate' in savedCustomer, false);
+  assert.equal('coverageStartDate' in savedCustomer, false);
+  assert.equal(globalThis.negotiationStore['daily_reports/riccardo_' + getItalyDate()].values.prevMotorSe, 1);
+
+  const search = { ...model.EMPTY_NEGOTIATION_FILTERS, search: 'ab-123 cd' };
+  const olderMotor = { ...motor, vehiclePlate: undefined, coverageStartDate: undefined };
+  assert.deepEqual(model.filterNegotiations([motor, olderMotor], search, getItalyDate()), [motor]);
+});
+
+test('Motor data is optional, stays specific to Motor and rejects invalid input before writing', async () => {
+  reset();
+  const motor = { ...proposal(), categoryId: 'prevMotorSe', proposalLabel: 'Motor' };
+  await assert.rejects(service.saveNegotiation({ ...motor, vehiclePlate: '!ABC123' }), /targa/);
+  await assert.rejects(service.saveNegotiation({ ...motor, coverageStartDate: '2026-02-30' }), /decorrenza/);
+  await assert.rejects(service.saveNegotiation({ ...proposal(), vehiclePlate: 'AB123CD' }), /solo nei preventivi Motor/);
+  assert.equal(globalThis.negotiationWrites.length, 0);
+
+  await service.saveNegotiation({ ...motor, vehiclePlate: '', coverageStartDate: '' });
+  const saved = globalThis.negotiationStore['negotiation_test_deals/' + motor.id];
+  assert.equal('vehiclePlate' in saved, false);
+  assert.equal('coverageStartDate' in saved, false);
+});
+
 test('company lookup uses the registry name and leaves conflicts for manual entry', async () => {
   reset();
   const path = 'customer_registry/' + company.vatNumber;

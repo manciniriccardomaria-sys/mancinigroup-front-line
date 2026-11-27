@@ -4,8 +4,8 @@ import { getItalyDate } from '../lib/utils';
 import { getAuthorizedEmployee } from '../constants';
 import { auth } from '../firebase';
 import { SOURCE_DIRECTORY } from '../sourceDirectory';
-import type { ReportCategory } from '../reportCatalog';
-import { isValidFiscalCode, isValidVatNumber, normalizeFiscalCode, validateCustomer, type CompanyCustomer, type CustomerDetails, type PersonalCustomer } from '../negotiationModel';
+import { getReportCategoryIcon, type ReportCategory } from '../reportCatalog';
+import { isValidFiscalCode, isValidVatNumber, MOTOR_PROPOSAL_CATEGORY_ID, normalizeFiscalCode, validateCustomer, type CompanyCustomer, type CustomerDetails, type PersonalCustomer } from '../negotiationModel';
 import { createNegotiationId, findNegotiationCompany, findNegotiationCustomer, getNegotiationErrorMessage, saveNegotiation, saveVitarivDelivery } from '../negotiations';
 
 const EMPTY_PERSON: PersonalCustomer = { fiscalCode: '', firstName: '', lastName: '', birthDate: '' };
@@ -14,11 +14,15 @@ const inputClass = 'w-full border border-slate-300 rounded-lg px-3 py-2.5 text-s
 
 export default function ProposalDialog({ category, onClose }: { category: ReportCategory; onClose: () => void }) {
   const isDelivery = category.id === 'vitarivConsegna';
+  const isMotorQuote = category.id === MOTOR_PROPOSAL_CATEGORY_ID;
+  const CategoryIcon = getReportCategoryIcon(category.iconKey);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const identifierRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
   const [id] = useState(createNegotiationId);
   const [proposalDate] = useState(getItalyDate);
+  const [vehiclePlate, setVehiclePlate] = useState('');
+  const [coverageStartDate, setCoverageStartDate] = useState('');
   const [customer, setCustomer] = useState<CustomerDetails>(EMPTY_PERSON);
   const isCompany = customer.identifierKind === 'company';
   const identifier = isCompany ? customer.vatNumber : customer.fiscalCode;
@@ -94,8 +98,9 @@ export default function ProposalDialog({ category, onClose }: { category: Report
     setSaving(true);
     setError('');
     try {
-      const saveActivity = isDelivery ? saveVitarivDelivery : saveNegotiation;
-      await saveActivity({ id, customer, categoryId: category.id, proposalLabel: category.label, proposalDate, sourceCode: source.code, sourceName: source.name });
+      const activity = { id, customer, categoryId: category.id, proposalLabel: category.label, proposalDate, sourceCode: source.code, sourceName: source.name };
+      if (isDelivery) await saveVitarivDelivery(activity);
+      else await saveNegotiation({ ...activity, ...(isMotorQuote ? { vehiclePlate, coverageStartDate } : {}) });
       onClose();
     } catch (saveError) {
       setError(getNegotiationErrorMessage(saveError));
@@ -111,22 +116,32 @@ export default function ProposalDialog({ category, onClose }: { category: Report
     >
       <form onSubmit={submit}>
         <div className="flex justify-between items-start gap-4 px-6 py-5 border-b border-slate-200">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{isDelivery ? 'Consegna Vitariv' : 'Nuova proposta'}</p>
-            <h2 id="proposal-dialog-title" className="text-xl font-bold text-slate-800 mt-1">Dati del cliente</h2>
-            <p className="text-sm text-slate-500 mt-1">{isDelivery ? 'Compila l’anagrafica e salva per registrare la consegna.' : 'Salva la trattativa per registrare l’attività.'}</p>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-blue-50 text-[#003781]">
+              <CategoryIcon size={22} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-600">{isDelivery ? 'Nuova consegna' : isMotorQuote ? 'Nuovo preventivo' : 'Nuova proposta'}</p>
+              <h2 id="proposal-dialog-title" className="text-xl font-bold text-slate-900">{category.label}</h2>
+            </div>
           </div>
           <button type="button" onClick={onClose} disabled={saving} aria-label="Chiudi scheda cliente" className="p-2 rounded-lg hover:bg-slate-100 disabled:opacity-40"><X size={20} /></button>
         </div>
         <fieldset disabled={saving} className="px-6 py-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-3 rounded-lg">
-            <label className="text-xs font-bold text-slate-600">{isDelivery ? 'Consegna' : 'Proposta'}
-              <input aria-label={isDelivery ? 'Consegna' : 'Proposta'} value={category.label} readOnly className={`${inputClass} mt-1 !bg-slate-100`} />
-            </label>
-            <label className="text-xs font-bold text-slate-600">{isDelivery ? 'Data della consegna' : 'Data della proposta'}
-              <input aria-label={isDelivery ? 'Data della consegna' : 'Data della proposta'} type="date" value={proposalDate} readOnly className={`${inputClass} mt-1 !bg-slate-100`} />
-            </label>
-          </div>
+          <p className="text-sm text-slate-600">
+            {isDelivery ? 'Data della consegna' : 'Data della proposta'} <time className="ml-1 font-semibold text-slate-800" dateTime={proposalDate}>{proposalDate.split('-').reverse().join('/')}</time>
+          </p>
+          {isMotorQuote && (
+            <div className="grid gap-3 rounded-lg bg-blue-50/70 p-3 sm:grid-cols-2">
+              <label className="text-sm font-semibold text-slate-700">Targa
+                <input autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={24} value={vehiclePlate} placeholder="AB123CD"
+                  onChange={event => setVehiclePlate(event.target.value.toUpperCase())} className={`${inputClass} mt-1`} />
+              </label>
+              <label className="min-w-0 text-sm font-semibold text-slate-700">Data di decorrenza
+                <input type="date" value={coverageStartDate} onChange={event => setCoverageStartDate(event.target.value)} className={`${inputClass} mt-1`} />
+              </label>
+            </div>
+          )}
           <label className="block text-sm font-semibold text-slate-700">Fonte
             <select required value={sourceKey} onChange={event => setSourceKey(event.target.value)} className={`${inputClass} mt-1`}>
               <option value="">Seleziona fonte</option>

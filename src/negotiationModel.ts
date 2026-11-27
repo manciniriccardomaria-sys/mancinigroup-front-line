@@ -4,6 +4,7 @@ import { getAuthorizedEmployee } from './constants';
 export const NEGOTIATIONS_COLLECTION = 'negotiation_test_deals';
 export const NEGOTIATION_CUSTOMERS_COLLECTION = 'negotiation_test_customers';
 export const VITARIV_DELIVERIES_COLLECTION = 'negotiation_test_deliveries';
+export const MOTOR_PROPOSAL_CATEGORY_ID = 'prevMotorSe';
 
 export function hasNegotiationsAccess(email: string | null | undefined): boolean {
   return getAuthorizedEmployee(email)?.negotiationsEnabled === true;
@@ -11,7 +12,7 @@ export function hasNegotiationsAccess(email: string | null | undefined): boolean
 
 // Deliveries are customer activities stored separately from proposals.
 export const PROPOSAL_CATEGORY_IDS = [
-  'prevMotorSe', 'prevRetailSe', 'prevUltraSalute', 'prevUltraCasa', 'prevUltraImpresa',
+  MOTOR_PROPOSAL_CATEGORY_ID, 'prevRetailSe', 'prevUltraSalute', 'prevUltraCasa', 'prevUltraImpresa',
   'smeg', 'longevityCare',
   'contattiFondoPensione', 'contattiProtection', 'contattiEnergia', 'contattiNoleggio',
 ] as const;
@@ -43,7 +44,11 @@ export type CustomerMatch = PersonalCustomer & {
   originalName: string;
   notice?: string;
 };
-export type Negotiation = CustomerDetails & {
+export type MotorQuoteDetails = {
+  vehiclePlate?: string;
+  coverageStartDate?: string;
+};
+export type Negotiation = CustomerDetails & MotorQuoteDetails & {
   id: string;
   ownerUid: string;
   ownerName: string;
@@ -59,6 +64,10 @@ export type Negotiation = CustomerDetails & {
 
 export function normalizeFiscalCode(value: string): string {
   return value.replace(/\s+/g, '').toUpperCase();
+}
+
+export function normalizeVehiclePlate(value: string): string {
+  return value.replace(/[\s-]+/g, '').toUpperCase();
 }
 
 export function isValidFiscalCode(value: string): boolean {
@@ -136,12 +145,14 @@ export function getNegotiationCustomerName(customer: CustomerDetails): string {
 
 export function filterNegotiations(items: Negotiation[], filters: NegotiationFilters, today: string): Negotiation[] {
   const search = filters.search.trim().toLocaleLowerCase('it');
+  const plateSearch = normalizeVehiclePlate(search);
   return items.filter(item => {
     const days = daysSinceProposal(item.proposalDate, today);
     const customer = item.identifierKind === 'company'
       ? `${item.companyName} ${item.vatNumber}`
       : `${getNegotiationCustomerName(item)} ${item.lastName} ${item.firstName} ${item.fiscalCode}`;
-    return (!search || customer.toLocaleLowerCase('it').includes(search)) &&
+    return (!search || customer.toLocaleLowerCase('it').includes(search) ||
+      (plateSearch && item.vehiclePlate?.includes(plateSearch))) &&
       (!filters.source || `${item.sourceCode}|${item.sourceName}` === filters.source) &&
       (!filters.categoryId || item.categoryId === filters.categoryId) &&
       (filters.status === 'all' || item.status === filters.status) &&

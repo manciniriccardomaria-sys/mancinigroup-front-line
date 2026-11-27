@@ -9,10 +9,10 @@ import { SOURCE_DIRECTORY } from './sourceDirectory';
 import { CUSTOMER_REGISTRY_COLLECTION } from './customerRegistryModel';
 import { PILOT_REPORT_CATEGORIES } from './pilotReportCatalog';
 import {
-  customerMatchFromRecord, hasNegotiationsAccess, isCustomerActivityCategory, isProposalCategory, isValidFiscalCode, isValidVatNumber,
-  NEGOTIATIONS_COLLECTION, NEGOTIATION_CUSTOMERS_COLLECTION, normalizeFiscalCode,
+  customerMatchFromRecord, hasNegotiationsAccess, isCalendarDate, isCustomerActivityCategory, isProposalCategory, isValidFiscalCode, isValidVatNumber,
+  MOTOR_PROPOSAL_CATEGORY_ID, NEGOTIATIONS_COLLECTION, NEGOTIATION_CUSTOMERS_COLLECTION, normalizeFiscalCode, normalizeVehiclePlate,
   VITARIV_DELIVERIES_COLLECTION, validateCustomer,
-  type CustomerDetails, type CustomerMatch, type Negotiation, type NegotiationStatus,
+  type CustomerDetails, type CustomerMatch, type MotorQuoteDetails, type Negotiation, type NegotiationStatus,
 } from './negotiationModel';
 
 function requireNegotiationsUser() {
@@ -81,9 +81,24 @@ type CustomerActivityInput = {
   sourceName: string;
 };
 
-export async function saveNegotiation(input: CustomerActivityInput): Promise<void> {
+export async function saveNegotiation(input: CustomerActivityInput & MotorQuoteDetails): Promise<void> {
   if (!isProposalCategory(input.categoryId)) throw new Error('Questa attività non prevede una proposta.');
-  await saveCustomerActivity(input, false);
+  const motorDetails: MotorQuoteDetails = {};
+  const plate = input.vehiclePlate?.trim();
+  const startDate = input.coverageStartDate;
+  if ((plate || startDate) && input.categoryId !== MOTOR_PROPOSAL_CATEGORY_ID) {
+    throw new Error('Targa e decorrenza si possono inserire solo nei preventivi Motor.');
+  }
+  if (plate) {
+    const normalizedPlate = normalizeVehiclePlate(plate);
+    if (!/^[A-Z0-9]{2,12}$/.test(normalizedPlate)) throw new Error('Inserisci una targa da 2 a 12 lettere o numeri.');
+    motorDetails.vehiclePlate = normalizedPlate;
+  }
+  if (startDate) {
+    if (!isCalendarDate(startDate)) throw new Error('Inserisci una data di decorrenza valida.');
+    motorDetails.coverageStartDate = startDate;
+  }
+  await saveCustomerActivity(input, false, motorDetails);
 }
 
 export async function saveVitarivDelivery(input: CustomerActivityInput): Promise<void> {
@@ -92,7 +107,7 @@ export async function saveVitarivDelivery(input: CustomerActivityInput): Promise
   await saveCustomerActivity(input, true);
 }
 
-async function saveCustomerActivity(input: CustomerActivityInput, delivery: boolean): Promise<void> {
+async function saveCustomerActivity(input: CustomerActivityInput, delivery: boolean, motorDetails: MotorQuoteDetails = {}): Promise<void> {
   const { user, employee } = requireNegotiationsUser();
   const today = getItalyDate();
   const details = input.customer;
@@ -132,7 +147,7 @@ async function saveCustomerActivity(input: CustomerActivityInput, delivery: bool
       categoryId: input.categoryId,
       ...(delivery
         ? { activityLabel: input.proposalLabel, activityDate: today }
-        : { proposalLabel: input.proposalLabel, proposalDate: today, status: 'open' }),
+        : { proposalLabel: input.proposalLabel, proposalDate: today, status: 'open', ...motorDetails }),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
