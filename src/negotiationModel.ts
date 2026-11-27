@@ -143,6 +143,10 @@ export function getNegotiationCustomerName(customer: CustomerDetails): string {
   return customer.identifierKind === 'company' ? customer.companyName : `${customer.firstName} ${customer.lastName}`;
 }
 
+export function getNegotiationSourceKey(item: Pick<Negotiation, 'sourceCode' | 'sourceName'>): string {
+  return `${item.sourceCode}|${item.sourceName}`;
+}
+
 export function filterNegotiations(items: Negotiation[], filters: NegotiationFilters, today: string): Negotiation[] {
   const search = filters.search.trim().toLocaleLowerCase('it');
   const plateSearch = normalizeVehiclePlate(search);
@@ -153,7 +157,7 @@ export function filterNegotiations(items: Negotiation[], filters: NegotiationFil
       : `${getNegotiationCustomerName(item)} ${item.lastName} ${item.firstName} ${item.fiscalCode}`;
     return (!search || customer.toLocaleLowerCase('it').includes(search) ||
       (plateSearch && item.vehiclePlate?.includes(plateSearch))) &&
-      (!filters.source || `${item.sourceCode}|${item.sourceName}` === filters.source) &&
+      (!filters.source || getNegotiationSourceKey(item) === filters.source) &&
       (!filters.categoryId || item.categoryId === filters.categoryId) &&
       (filters.status === 'all' || item.status === filters.status) &&
       (!filters.dateFrom || item.proposalDate >= filters.dateFrom) &&

@@ -4,7 +4,7 @@ import { getItalyDate } from '../lib/utils';
 import { PILOT_REPORT_CATEGORIES, PILOT_RETIRED_CATEGORIES } from '../pilotReportCatalog';
 import { DEFAULT_REPORT_CATEGORIES, getReportCategoryIcon } from '../reportCatalog';
 import {
-  daysSinceProposal, EMPTY_NEGOTIATION_FILTERS, filterNegotiations, getNegotiationCustomerName,
+  daysSinceProposal, EMPTY_NEGOTIATION_FILTERS, filterNegotiations, getNegotiationCustomerName, getNegotiationSourceKey,
   type Negotiation, type NegotiationFilters, type NegotiationStatus,
 } from '../negotiationModel';
 import { getNegotiationErrorMessage, setNegotiationStatus, subscribeToNegotiations } from '../negotiations';
@@ -20,7 +20,7 @@ const categoryIcons = new Map(
     .map(category => [category.id, category.iconKey]),
 );
 const filterClass = 'mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700';
-const rowColumns = 'lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.35fr)_minmax(0,1fr)_minmax(6rem,0.65fr)_7.5rem]';
+const rowColumns = 'lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.35fr)_minmax(6rem,0.65fr)_7.5rem]';
 
 const displayDate = (value: string) => value.split('-').reverse().join('/');
 
@@ -41,7 +41,16 @@ export default function NegotiationsTab() {
     return () => window.clearInterval(timer);
   }, []);
   const filtered = useMemo(() => filterNegotiations(items, filters, today), [items, filters, today]);
-  const sources = [...new Map(items.map(item => [`${item.sourceCode}|${item.sourceName}`, `${item.sourceCode} · ${item.sourceName}`])).entries()];
+  const sources = [...new Map(items.map(item => [getNegotiationSourceKey(item), `${item.sourceCode} · ${item.sourceName}`])).entries()]
+    .sort((a, b) => a[1].localeCompare(b[1], 'it'));
+  const hasMultipleSources = sources.length > 1;
+  const groups = new Map<string, Negotiation[]>();
+  for (const item of filtered) {
+    const key = getNegotiationSourceKey(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
   const proposals = [...new Map(items.map(item => [item.categoryId, item.proposalLabel])).entries()];
   const advancedFilterCount = [filters.dateFrom, filters.dateTo, filters.birthDate, filters.minDays, filters.maxDays].filter(Boolean).length;
   const filtersActive = Boolean(advancedFilterCount || filters.search || filters.source || filters.categoryId || filters.status !== 'all');
@@ -74,7 +83,7 @@ export default function NegotiationsTab() {
         )}
       </div>
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(0,1fr))]">
+        <div className={`grid grid-cols-2 gap-3 ${hasMultipleSources ? 'sm:grid-cols-4 lg:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(0,1fr))]' : 'sm:grid-cols-[minmax(0,1.5fr)_repeat(2,minmax(0,1fr))]'}`}>
           <label className="col-span-2 min-w-0 text-xs font-semibold text-slate-700 sm:col-span-1">Cerca
             <input type="search" value={filters.search} onChange={event => setFilter('search', event.target.value)} placeholder="Cliente, CF, partita IVA o targa" className={filterClass} />
           </label>
@@ -84,13 +93,15 @@ export default function NegotiationsTab() {
               {proposals.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>
-          <label className="min-w-0 text-xs font-semibold text-slate-700">Fonte
-            <select value={filters.source} onChange={event => setFilter('source', event.target.value)} className={filterClass}>
-              <option value="">Tutte le fonti</option>
-              {sources.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
-          </label>
-          <label className="col-span-2 min-w-0 text-xs font-semibold text-slate-700 sm:col-span-1">Stato
+          {hasMultipleSources && (
+            <label className="min-w-0 text-xs font-semibold text-slate-700">Fonte
+              <select value={filters.source} onChange={event => setFilter('source', event.target.value)} className={filterClass}>
+                <option value="">Tutte le fonti</option>
+                {sources.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+          )}
+          <label className={`min-w-0 text-xs font-semibold text-slate-700 ${hasMultipleSources ? 'col-span-2 sm:col-span-1' : ''}`}>Stato
             <select value={filters.status} onChange={event => setFilter('status', event.target.value)} className={filterClass}>
               <option value="all">Tutti gli stati</option>
               {Object.entries(STATUS_LABELS).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
@@ -130,24 +141,29 @@ export default function NegotiationsTab() {
         )}
       </div>
       {(loadError || saveError) && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{loadError || saveError}</p>}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        {loading ? (
-          <p role="status" className="flex justify-center gap-2 py-12 text-sm text-slate-600">
-            <Loader2 size={18} className="animate-spin" aria-hidden="true" /> Caricamento trattative...
-          </p>
-        ) : filtered.length === 0 ? (
-          <div className="px-4 py-14 text-center">
-            <Handshake size={32} className="mx-auto mb-3 text-slate-300" aria-hidden="true" />
-            <p className="font-bold text-slate-700">{loadError ? 'Trattative non disponibili' : items.length ? 'Nessuna trattativa corrisponde ai filtri' : 'Nessuna proposta registrata'}</p>
-            {!loadError && !items.length && <p className="mt-1 text-sm text-slate-600">Usa il + su una voce di proposta nel report giornaliero.</p>}
-          </div>
-        ) : (
-          <>
+      {loading ? (
+        <p role="status" className="flex justify-center gap-2 rounded-xl border border-slate-200 bg-white py-12 text-sm text-slate-600">
+          <Loader2 size={18} className="animate-spin" aria-hidden="true" /> Caricamento trattative...
+        </p>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-14 text-center">
+          <Handshake size={32} className="mx-auto mb-3 text-slate-300" aria-hidden="true" />
+          <p className="font-bold text-slate-700">{loadError ? 'Trattative non disponibili' : items.length ? 'Nessuna trattativa corrisponde ai filtri' : 'Nessuna proposta registrata'}</p>
+          {!loadError && !items.length && <p className="mt-1 text-sm text-slate-600">Usa il + su una voce di proposta nel report giornaliero.</p>}
+        </div>
+      ) : sources.map(([key, label]) => {
+        const group = groups.get(key);
+        if (!group) return null;
+        return (
+          <section key={key} aria-label={`Fonte ${label}`} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <h3 className="flex flex-wrap items-baseline gap-x-2 border-b border-slate-200 px-4 py-3 text-sm font-bold text-slate-900 lg:px-5">
+              <span className="text-xs font-semibold text-slate-600">Fonte</span> {label}
+            </h3>
             <div aria-hidden="true" className={`hidden gap-x-4 border-b border-slate-200 bg-slate-50 px-5 py-2.5 text-xs font-semibold text-slate-600 lg:grid ${rowColumns}`}>
-              <span>Proposta</span><span>Cliente</span><span>Fonte</span><span>Data proposta</span><span>Stato</span>
+              <span>Proposta</span><span>Cliente</span><span>Data proposta</span><span>Stato</span>
             </div>
             <ul role="list" className="divide-y divide-slate-200">
-              {filtered.map(item => {
+              {group.map(item => {
                 const Icon = getReportCategoryIcon(categoryIcons.get(item.categoryId) ?? 'clipboard-check');
                 const customerName = getNegotiationCustomerName(item);
                 const days = daysSinceProposal(item.proposalDate, today);
@@ -158,12 +174,12 @@ export default function NegotiationsTab() {
                         <Icon size={19} aria-hidden="true" />
                       </span>
                       <div className="min-w-0 break-words">
-                        <h3 className="font-bold text-slate-900">{item.proposalLabel}</h3>
+                        <h4 className="font-bold text-slate-900">{item.proposalLabel}</h4>
                         {item.vehiclePlate && <p className="mt-0.5 text-xs text-slate-600">Targa <span className="font-mono font-semibold text-slate-800">{item.vehiclePlate}</span></p>}
                         {item.coverageStartDate && <p className="mt-0.5 text-xs text-slate-600">Decorrenza <time dateTime={item.coverageStartDate}>{displayDate(item.coverageStartDate)}</time></p>}
                       </div>
                     </div>
-                    <div className="col-span-2 min-w-0 break-words lg:col-span-1">
+                    <div className="min-w-0 break-words">
                       <p className="font-semibold text-slate-900">{customerName}</p>
                       {item.identifierKind === 'company' ? (
                         <p className="mt-0.5 text-xs text-slate-600">P. IVA <span className="font-mono">{item.vatNumber}</span></p>
@@ -173,10 +189,6 @@ export default function NegotiationsTab() {
                           <p className="mt-0.5 text-xs text-slate-600">Data di nascita <time dateTime={item.birthDate}>{displayDate(item.birthDate)}</time></p>
                         </>
                       )}
-                    </div>
-                    <div className="min-w-0 break-words">
-                      <p className="text-xs font-semibold text-slate-600 lg:sr-only">Fonte</p>
-                      <p className="text-slate-700">{item.sourceCode} · {item.sourceName}</p>
                     </div>
                     <div>
                       <p className="text-xs font-semibold text-slate-600 lg:sr-only">Data proposta</p>
@@ -199,9 +211,9 @@ export default function NegotiationsTab() {
                 );
               })}
             </ul>
-          </>
-        )}
-      </div>
+          </section>
+        );
+      })}
     </section>
   );
 }
