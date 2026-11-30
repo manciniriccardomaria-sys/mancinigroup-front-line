@@ -171,10 +171,11 @@ test('reimports preserve outcomes and original dates for every import type', asy
   }
 });
 
-test('expiration reimports retain past and claimed calls, prune only unused future ones', async () => {
+test('expiration reimports retain past, claimed and acquired calls, prune only unused future ones', async () => {
   globalThis.callHistoryStore = [
     { ...baseTask, importType: 'expirations', id: 'past', dueDate: '2000-01-01' },
     { ...baseTask, importType: 'expirations', id: 'claimed', dueDate: '2099-01-01', eventDate: '2099-02-01', assignedToUid: 'operator' },
+    { ...baseTask, importType: 'expirations', id: 'acquired', dueDate: '2099-01-01', eventDate: '2099-02-01', acquisition: { recorded: true } },
     { ...baseTask, importType: 'expirations', id: 'future', dueDate: '2099-01-01', eventDate: '2099-02-01' },
   ];
   globalThis.callHistoryWrites = [];

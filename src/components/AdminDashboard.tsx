@@ -6,7 +6,7 @@ import {
 import { it } from 'date-fns/locale';
 import {
   ArrowUpRight, BarChart3, CalendarDays, ClipboardList, Download, FileUp,
-  LayoutDashboard, List, LogOut, PhoneCall, Target, Users,
+  LayoutDashboard, List, LogOut, PhoneCall, Target, UserCheck, Users,
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { DAILY_REPORTS_COLLECTION, getAuthorizedAgent, getReportCategoryValue, type DailyReport, type UserProfile } from '../constants';
@@ -27,6 +27,7 @@ const navigation = [
   { id: 'obiettivi', label: 'Obiettivi', title: 'Obiettivi giornalieri', icon: Target, group: 'Rendicontazione' },
   { id: 'chiamate', label: 'Monitoraggio chiamate', title: 'Monitoraggio chiamate', icon: PhoneCall, group: 'Chiamate' },
   { id: 'elenco-chiamate', label: 'Elenco chiamate', title: 'Elenco chiamate', icon: List, group: 'Chiamate' },
+  { id: 'clienti-acquisiti', label: 'Clienti acquisiti', title: 'Clienti acquisiti', icon: UserCheck, group: 'Chiamate' },
   { id: 'importazioni', label: 'Importazioni', title: 'Importazioni', icon: FileUp, group: 'Dati' },
 ] as const;
 
@@ -213,6 +214,7 @@ export default function AdminDashboard() {
         {tab === 'rendicontazione' && <AdminReportCatalog />}
         {tab === 'obiettivi' && <AdminDailyObjectives employees={employees ?? []} />}
         {(tab === 'chiamate' || tab === 'elenco-chiamate') && <AdminCallCenter showList={tab === 'elenco-chiamate'} onOpenList={() => openPage('elenco-chiamate')} />}
+        {tab === 'clienti-acquisiti' && <AdminCallCenter showList acquisitionsOnly />}
         {tab === 'importazioni' && <AdminImportPanel />}
       </main>
     </div>

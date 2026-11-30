@@ -12,7 +12,7 @@ export function isTaskInHistory(task: Partial<CallTask>, today: string): boolean
 
 export function canDiscardUnworkedTask(task: Partial<CallTask>, today: string): boolean {
   return task.status === 'da_chiamare' && Boolean(task.dueDate && task.dueDate > today) &&
-    !task.calledDate && !task.assignedToUid && !task.updatedByUid &&
+    !task.calledDate && !task.acquisition && !task.assignedToUid && !task.updatedByUid &&
     !isTaskInHistory(task, today);
 }
 

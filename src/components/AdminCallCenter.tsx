@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, onSnapshot, or, query, where } from 'firebase/firestore';
 import {
   CalendarClock,
   ChevronDown,
@@ -33,6 +33,12 @@ import {
 import { downloadCSV, escapeCSVCell } from '../lib/csv';
 import { getItalyDate } from '../lib/utils';
 import { isTaskInHistory } from '../callHistory';
+import {
+  canRegisterAcquisition,
+  getTaskAcquisitionDate,
+  isTaskAcquired,
+  saveCallAcquisition,
+} from '../callAcquisitions';
 import CallCategoryFilter, {
   CallCategorySelection,
   CampaignFilterOption,
@@ -41,15 +47,8 @@ import CallCategoryFilter, {
 const PAGE_SIZE = 25;
 const OPERATIONAL_VIEWS = ['today', 'overdue', 'next7', 'active', 'worked', 'workedPossible', 'possible', 'history'] as const;
 const WINBACK_PERFORMANCE_ID = '__winback__';
-type OperationalView =
-  | 'today'
-  | 'overdue'
-  | 'next7'
-  | 'active'
-  | 'worked'
-  | 'workedPossible'
-  | 'possible'
-  | 'history';
+const ACQUISITION_VIEWS = ['acquired', 'toRegister'] as const;
+type OperationalView = typeof OPERATIONAL_VIEWS[number] | typeof ACQUISITION_VIEWS[number];
 type WorkPeriod = 'all' | 'today' | 'week' | 'month' | 'custom';
 type DateRange = {
   start: string;
@@ -83,11 +82,17 @@ type CampaignPerformance = {
   sources: CampaignSourcePerformance[];
 };
 
-export default function AdminCallCenter({ showList, onOpenList }: { showList: boolean; onOpenList: () => void }) {
+export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly = false }: {
+  showList: boolean;
+  onOpenList?: () => void;
+  acquisitionsOnly?: boolean;
+}) {
   const [tasks, setTasks] = useState<CallTask[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loadedQuery, setLoadedQuery] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [savingTaskId, setSavingTaskId] = useState('');
+  const [acquisitionFeedback, setAcquisitionFeedback] = useState<{ message: string; error: boolean } | null>(null);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<CallStatusId | 'all'>('all');
   const [selectedCategories, setSelectedCategories] = useState<CallCategorySelection[]>([]);
@@ -95,7 +100,7 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
   const [assignee, setAssignee] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [operationalView, setOperationalView] = useState<OperationalView>('today');
+  const [operationalView, setOperationalView] = useState<OperationalView>(acquisitionsOnly ? 'acquired' : 'today');
   const [workPeriod, setWorkPeriod] = useState<WorkPeriod>('all');
   const [workStartDate, setWorkStartDate] = useState('');
   const [workEndDate, setWorkEndDate] = useState('');
@@ -121,16 +126,25 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
     );
   }, [endDate, nextSevenDays, workPeriodRange.end]);
 
-  const loadingHistory = showList && operationalView === 'history';
-  const taskQueryKey = loadingHistory ? 'history' : taskWindowEnd;
+  const taskQueryKey = ['history', 'acquired', 'toRegister'].includes(operationalView) && showList
+    ? operationalView
+    : taskWindowEnd;
   useEffect(() => {
-    const tasksQuery = query(
-      collection(db, 'call_tasks'),
-      ...(loadingHistory ? [] : [
+    const tasksCollection = collection(db, 'call_tasks');
+    let tasksQuery = query(tasksCollection);
+    if (taskQueryKey === 'acquired') {
+      tasksQuery = query(tasksCollection, or(
+        where('acquisition.recorded', '==', true),
+        where('status', '==', 'ripreso'),
+      ));
+    } else if (taskQueryKey === 'toRegister') {
+      tasksQuery = query(tasksCollection, where('status', '!=', 'da_chiamare'));
+    } else if (taskQueryKey !== 'history') {
+      tasksQuery = query(tasksCollection,
         where('dueDate', '>=', CALL_TRACKING_START_DATE),
-        where('dueDate', '<=', taskWindowEnd),
-      ]),
-    );
+        where('dueDate', '<=', taskQueryKey),
+      );
+    }
 
     return onSnapshot(tasksQuery, snapshot => {
       setTasks(snapshot.docs.map(item => ({
@@ -144,7 +158,7 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
       setLoadedQuery(taskQueryKey);
       setLoadError('Non è stato possibile caricare le chiamate.');
     });
-  }, [taskWindowEnd, loadingHistory, taskQueryKey]);
+  }, [taskQueryKey]);
 
   useEffect(() => onSnapshot(collection(db, 'campaigns'), snapshot => {
     setCampaigns(snapshot.docs.map(item => ({
@@ -179,9 +193,9 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
   );
 
   const historicalTasks = useMemo(() => tasks.filter(task => isTaskInHistory(task, today)), [tasks, today]);
-  const filterOptionTasks = useMemo(() => [...new Map(
+  const filterOptionTasks = useMemo(() => acquisitionsOnly ? tasks : [...new Map(
     [...enabledTasks, ...historicalTasks].map(task => [task.id, task])
-  ).values()], [enabledTasks, historicalTasks]);
+  ).values()], [acquisitionsOnly, tasks, enabledTasks, historicalTasks]);
 
   const sources = useMemo(
     () => [...new Map(
@@ -215,9 +229,13 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
   const filteredTasks = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
 
-    return (operationalView === 'history' ? historicalTasks : enabledTasks)
+    const operationalTasks = operationalView === 'history' ? historicalTasks : enabledTasks;
+    const availableTasks = acquisitionsOnly ? tasks : operationalTasks;
+
+    return availableTasks
       .filter(task => {
         const effectiveDate = getTaskEffectiveDate(task);
+        const filterDate = getTaskListDate(task, operationalView);
         const matchesSearch = !normalizedSearch || [
           task.clientName,
           task.phone,
@@ -242,6 +260,8 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
           workedPossible: isTaskPossibleUntilToday(task, today) && isTaskWorked(task),
           possible: isTaskPossibleUntilToday(task, today),
           history: isTaskInHistory(task, today),
+          acquired: isTaskAcquired(task),
+          toRegister: canRegisterAcquisition(task),
         }[operationalView];
 
         return matchesSearch && matchesOperationalView &&
@@ -249,16 +269,18 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
           matchesCategorySelection(task, selectedCategories) &&
           (source === 'all' || task.sourceCode === source) &&
           (assignee === 'all' || task.assignedToName === assignee) &&
-          (!startDate || effectiveDate >= startDate) &&
-          (!endDate || effectiveDate <= endDate);
+          (!startDate || (filterDate && filterDate >= startDate)) &&
+          (!endDate || (filterDate && filterDate <= endDate));
       })
       .sort((first, second) => {
-        const dateComparison = getTaskEffectiveDate(first)
-          .localeCompare(getTaskEffectiveDate(second));
-        if (dateComparison !== 0) return dateComparison;
+        const dateComparison = getTaskListDate(first, operationalView)
+          .localeCompare(getTaskListDate(second, operationalView));
+        if (dateComparison !== 0) return acquisitionsOnly ? -dateComparison : dateComparison;
         return first.clientName.localeCompare(second.clientName, 'it');
       });
   }, [
+    acquisitionsOnly,
+    tasks,
     enabledTasks,
     historicalTasks,
     search,
@@ -415,7 +437,29 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
   const showMetricTasks = (view: OperationalView) => {
     resetFilters();
     setOperationalView(view);
-    onOpenList();
+    onOpenList?.();
+  };
+
+  const updateAcquisition = async (task: CallTask, register: boolean) => {
+    setSavingTaskId(task.id);
+    setAcquisitionFeedback(null);
+    try {
+      await saveCallAcquisition(task, register);
+      setAcquisitionFeedback({
+        message: register ? `Acquisizione registrata per ${task.clientName}.` : `Registrazione rimossa per ${task.clientName}.`,
+        error: false,
+      });
+    } catch (error) {
+      console.error('Error saving call acquisition:', error);
+      setAcquisitionFeedback({
+        message: error instanceof Error && error.name === 'Error'
+          ? error.message
+          : 'Non è stato possibile aggiornare l’acquisizione. Riprova.',
+        error: true,
+      });
+    } finally {
+      setSavingTaskId('');
+    }
   };
 
   const exportCalls = () => {
@@ -434,6 +478,7 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
       'Data evento',
       'Data uscita',
       'Premio lordo annualizzato',
+      ...(acquisitionsOnly ? ['Acquisito', 'Data registrazione acquisizione'] : []),
     ];
     const rows = filteredTasks.map(task => [
       formatDate(task.callbackDate || task.dueDate),
@@ -450,12 +495,14 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
       formatDate(task.eventDate),
       formatDate(task.exitDate),
       task.lastGrossPremium,
+      ...(acquisitionsOnly ? [isTaskAcquired(task) ? 'Sì' : 'No', formatDate(getTaskAcquisitionDate(task))] : []),
     ]);
     const csv = [headers, ...rows]
       .map(row => row.map(value => escapeCSVCell(value)).join(';'))
       .join('\r\n');
 
-    downloadCSV(csv, `mancinigroup_monitoraggio_chiamate_${new Date().toISOString().slice(0, 10)}.csv`);
+    const reportName = operationalView === 'acquired' ? 'clienti_acquisiti' : 'monitoraggio_chiamate';
+    downloadCSV(csv, `mancinigroup_${reportName}_${today}.csv`);
   };
 
   if (loadedQuery !== taskQueryKey) {
@@ -528,17 +575,35 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
 
   const hasFilters = Boolean(search || status !== 'all' || selectedCategories.length || source !== 'all' ||
     assignee !== 'all' || startDate || endDate);
+  const dateFilterLabel = operationalView === 'acquired' ? 'Data acquisizione' : 'Data chiamata';
   return (
     <div className="admin-stack">
       <section className="admin-panel">
         <div className="admin-toolbar">
-          <label><span>Vista</span>
-            <Select value={operationalView} onChange={value => setOperationalView(value as OperationalView)}>
-              {OPERATIONAL_VIEWS.map(view => <option key={view} value={view}>{getOperationalViewLabel(view)}</option>)}
-            </Select>
-          </label>
+          {acquisitionsOnly ? (
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Vista clienti acquisiti">
+              {ACQUISITION_VIEWS.map(view => (
+                <button key={view} type="button" aria-pressed={operationalView === view}
+                  className={operationalView === view ? 'admin-primary' : 'admin-button'}
+                  onClick={() => {
+                    if (operationalView === view) return;
+                    resetFilters();
+                    setAcquisitionFeedback(null);
+                    setOperationalView(view);
+                  }}>
+                  {getOperationalViewLabel(view)}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <label><span>Vista</span>
+              <Select value={operationalView} onChange={value => setOperationalView(value as OperationalView)}>
+                {OPERATIONAL_VIEWS.map(view => <option key={view} value={view}>{getOperationalViewLabel(view)}</option>)}
+              </Select>
+            </label>
+          )}
           {operationalView === 'worked' && workPeriodControl}
-          <label className="flex-1 min-w-[min(100%,17rem)]"><span>Cerca chiamate</span>
+          <label className="flex-1 min-w-[min(100%,17rem)]"><span>{acquisitionsOnly ? 'Cerca cliente' : 'Cerca chiamate'}</span>
             <div className="relative">
               <Search size={17} className="absolute left-3 top-3 text-slate-500" aria-hidden="true" />
               <input value={search} onChange={event => setSearch(event.target.value)}
@@ -569,76 +634,112 @@ export default function AdminCallCenter({ showList, onOpenList }: { showList: bo
                 {assignees.map(name => <option key={name} value={name}>{name}</option>)}
               </Select>
             </label>
-            <label><span className="admin-filter-label">Data chiamata dal</span><input type="date" value={startDate} onChange={event => setStartDate(event.target.value)} className="admin-field w-full" /></label>
-            <label><span className="admin-filter-label">Data chiamata al</span><input type="date" value={endDate} onChange={event => setEndDate(event.target.value)} className="admin-field w-full" /></label>
+            <label><span className="admin-filter-label">{dateFilterLabel} dal</span><input type="date" value={startDate} onChange={event => setStartDate(event.target.value)} className="admin-field w-full" /></label>
+            <label><span className="admin-filter-label">{dateFilterLabel} al</span><input type="date" value={endDate} onChange={event => setEndDate(event.target.value)} className="admin-field w-full" /></label>
           </div>
         </details>
       </section>
+      {acquisitionFeedback && (
+        <p role={acquisitionFeedback.error ? 'alert' : 'status'}
+          className={`admin-panel px-4 py-3 ${acquisitionFeedback.error ? 'text-red-700' : 'text-emerald-800'}`}>
+          {acquisitionFeedback.message}
+        </p>
+      )}
       <section className="admin-panel overflow-hidden">
         <div className="admin-panel-head flex flex-wrap items-center justify-between gap-3">
-          <h2 aria-live="polite">{filteredTasks.length.toLocaleString('it-IT')} {filteredTasks.length === 1 ? 'chiamata' : 'chiamate'}</h2>
+          <h2 aria-live="polite">{filteredTasks.length.toLocaleString('it-IT')}{' '}
+            {operationalView === 'acquired'
+              ? (filteredTasks.length === 1 ? 'acquisizione' : 'acquisizioni')
+              : (filteredTasks.length === 1 ? 'chiamata' : 'chiamate')}
+          </h2>
           <button type="button" onClick={exportCalls} disabled={!filteredTasks.length} className="admin-button"><Download size={16} /> Esporta CSV</button>
         </div>
         {startDate && endDate && startDate > endDate && <p role="alert" className="admin-empty text-red-700">La data finale deve essere uguale o successiva a quella iniziale.</p>}
-        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Tabella chiamate">
+        <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label={operationalView === 'acquired' ? 'Tabella clienti acquisiti' : 'Tabella chiamate'}>
           <table className="admin-table min-w-[640px]">
-            <thead><tr>{['Cliente', 'Data chiamata', 'Categoria e fonte', 'Stato', 'Dettagli'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+            <thead><tr>{['Cliente', 'Acquisizione', 'Data chiamata', 'Categoria e fonte', 'Stato', 'Dettagli'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
             <tbody>
-              {visibleTasks.map(task => (
-                <tr key={task.id} className="hover:bg-slate-50">
-                  <th scope="row">
-                    <p>{task.clientName}</p>
-                    <p className="text-sm text-slate-600 font-normal">{task.phone || 'Telefono assente'}</p>
-                  </th>
-                  <td className="whitespace-nowrap">{formatDate(getTaskEffectiveDate(task))}</td>
-                  <td><p>{getTaskCategoryLabel(task)}</p><p className="text-sm text-slate-600">{task.sourceCode} · {task.sourceName}</p></td>
-                  <td>{shouldShowExpiredBadge(task, today)
-                    ? <ExpiredBadge beforeTracking={isTaskBeforeTrackingStart(task)} />
-                    : <StatusBadge status={task.status} />}</td>
-                  <td>
-                    <details>
-                      <summary className="admin-link">Vedi dettagli<span className="sr-only"> di {task.clientName}</span></summary>
-                      <div className="space-y-1 min-w-42 py-2 text-sm text-slate-600">
-                        <p><strong>Effettuata:</strong> {formatDate(getTaskWorkedDate(task))}</p>
-                        <p><strong>Assegnatario:</strong> {task.assignedToName || 'Non assegnata'}</p>
-                        <p>
-                          {[
-                            task.policyNumber,
-                            task.policyType,
-                            task.vehiclePlate,
-                            task.autoPremium ? `Premio auto ${formatPremium(task.autoPremium)}` : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ') || '—'}
-                        </p>
-                        {task.fiscalCode && (
-                          <p><strong>Codice fiscale:</strong> {task.fiscalCode}</p>
-                        )}
-                        {task.category === 'winback' && task.exitDate && (
-                          <p><strong>Uscita:</strong> {formatDate(task.exitDate)}</p>
-                        )}
-                        {task.category === 'winback' && task.lastGrossPremium && (
+              {visibleTasks.map(task => {
+                const acquired = isTaskAcquired(task);
+                const canRegister = canRegisterAcquisition(task);
+                const acquisitionDate = getTaskAcquisitionDate(task);
+                return (
+                  <tr key={task.id} className="hover:bg-slate-50">
+                    <th scope="row">
+                      <p>{task.clientName}</p>
+                      <p className="text-sm text-slate-600 font-normal">{task.phone || 'Telefono assente'}</p>
+                    </th>
+                    <td>
+                      {acquired && <div className="text-sm text-emerald-800">
+                        <strong>Acquisito</strong>
+                        {acquisitionDate && <p>{formatDate(acquisitionDate)}</p>}
+                      </div>}
+                      {canRegister && <button type="button" className="admin-button whitespace-nowrap"
+                        disabled={Boolean(savingTaskId)} aria-label={`Segna ${task.clientName} come acquisito`}
+                        onClick={() => void updateAcquisition(task, true)}>
+                        {savingTaskId === task.id ? 'Salvataggio…' : 'Segna acquisito'}
+                      </button>}
+                      {task.acquisition?.recordedAt && <button type="button" className="admin-link whitespace-nowrap"
+                        disabled={Boolean(savingTaskId)} aria-label={`Rimuovi la registrazione di ${task.clientName}`}
+                        onClick={() => void updateAcquisition(task, false)}>
+                        {savingTaskId === task.id ? 'Salvataggio…' : 'Rimuovi registrazione'}
+                      </button>}
+                      {!acquired && !canRegister && '—'}
+                    </td>
+                    <td className="whitespace-nowrap">{formatDate(acquisitionsOnly ? getTaskWorkedDate(task) : getTaskEffectiveDate(task)) || '—'}</td>
+                    <td><p>{getTaskCategoryLabel(task)}</p><p className="text-sm text-slate-600">{task.sourceCode} · {task.sourceName}</p></td>
+                    <td>{shouldShowExpiredBadge(task, today)
+                      ? <ExpiredBadge beforeTracking={isTaskBeforeTrackingStart(task)} />
+                      : <StatusBadge status={task.status} />}</td>
+                    <td>
+                      <details>
+                        <summary className="admin-link">Vedi dettagli<span className="sr-only"> di {task.clientName}</span></summary>
+                        <div className="space-y-1 min-w-42 py-2 text-sm text-slate-600">
+                          <p><strong>Effettuata:</strong> {formatDate(getTaskWorkedDate(task))}</p>
+                          <p><strong>Assegnatario:</strong> {task.assignedToName || 'Non assegnata'}</p>
                           <p>
-                            <strong>Premio lordo annualizzato:</strong> {formatPremium(task.lastGrossPremium)}
+                            {[
+                              task.policyNumber,
+                              task.policyType,
+                              task.vehiclePlate,
+                              task.autoPremium ? `Premio auto ${formatPremium(task.autoPremium)}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || '—'}
                           </p>
-                        )}
-                        {task.category === 'scadenza_rata' && task.eventDate && (
-                          <p><strong>Scadenza rata:</strong> {formatDate(task.eventDate)}</p>
-                        )}
-                        {task.category === 'scadenza_annuale' && task.eventDate && (
-                          <p><strong>Scadenza annuale:</strong> {formatDate(task.eventDate)}</p>
-                        )}
-                      </div>
-                    </details>
-                  </td>
-                </tr>
-              ))}
+                          {task.fiscalCode && (
+                            <p><strong>Codice fiscale:</strong> {task.fiscalCode}</p>
+                          )}
+                          {task.category === 'winback' && task.exitDate && (
+                            <p><strong>Uscita:</strong> {formatDate(task.exitDate)}</p>
+                          )}
+                          {task.category === 'winback' && task.lastGrossPremium && (
+                            <p>
+                              <strong>Premio lordo annualizzato:</strong> {formatPremium(task.lastGrossPremium)}
+                            </p>
+                          )}
+                          {task.category === 'scadenza_rata' && task.eventDate && (
+                            <p><strong>Scadenza rata:</strong> {formatDate(task.eventDate)}</p>
+                          )}
+                          {task.category === 'scadenza_annuale' && task.eventDate && (
+                            <p><strong>Scadenza annuale:</strong> {formatDate(task.eventDate)}</p>
+                          )}
+                        </div>
+                      </details>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
 
         {filteredTasks.length === 0 && (
-          <div className="py-16 text-center text-slate-500">Nessuna chiamata corrisponde ai filtri.</div>
+          <p className="admin-empty">
+            {operationalView === 'acquired' ? 'Nessuna acquisizione da mostrare.'
+              : operationalView === 'toRegister' ? 'Nessuna chiamata effettuata da mostrare.'
+              : 'Nessuna chiamata corrisponde ai filtri.'}
+          </p>
         )}
 
         {filteredTasks.length > PAGE_SIZE && (
@@ -1020,6 +1121,12 @@ function isTaskWorked(task: CallTask): boolean {
   return task.status !== 'da_chiamare';
 }
 
+function getTaskListDate(task: CallTask, view: OperationalView): string {
+  if (view === 'acquired') return getTaskAcquisitionDate(task);
+  if (view === 'toRegister') return getTaskWorkedDate(task);
+  return getTaskEffectiveDate(task);
+}
+
 function getTaskWorkedDate(task: CallTask): string {
   if (!isTaskWorked(task)) return '';
   if (task.calledDate) return task.calledDate;
@@ -1149,6 +1256,8 @@ function getOperationalViewLabel(view: OperationalView): string {
     workedPossible: 'Effettuate fino a oggi',
     possible: 'Tutte le chiamate possibili fino a oggi',
     history: 'Storico e chiamate scadute',
+    acquired: 'Acquisiti',
+    toRegister: 'Registra da chiamata',
   }[view];
 }
 

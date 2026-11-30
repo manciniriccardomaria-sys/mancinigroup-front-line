@@ -17,6 +17,7 @@ import {
   where,
   writeBatch,
   doc,
+  type Timestamp,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { getItalyDate } from './lib/utils';
@@ -85,6 +86,7 @@ export type CallTask = {
   dueDate: string;
   status: CallStatusId;
   calledDate?: string;
+  acquisition?: { recorded: true; recordedAt: Timestamp };
   callbackDate?: string;
   assignedToUid?: string;
   assignedToEmail?: string;
@@ -472,6 +474,7 @@ export async function importCallTasks(parsed: ParsedImport): Promise<ImportResul
     if (
       existingTask &&
       (existingTask.task.status !== 'da_chiamare' ||
+        existingTask.task.acquisition ||
         existingTask.task.calledDate ||
         existingTask.task.assignedToUid ||
         existingTask.task.updatedByUid ||
