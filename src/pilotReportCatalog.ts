@@ -56,6 +56,8 @@ export const PILOT_REPORT_SECTIONS = [
       item('emissUltraCasa', 'ULTRA Casa', 'Contratti emessi', 'home'),
       item('emissUltraImpresa', 'ULTRA Impresa', 'Contratti emessi', 'briefcase'),
       item('emissProtection', 'Protection', 'Contratti emessi', 'shield-check'),
+      item('emissVita', 'Operazioni Vita', 'Contratti emessi', 'heart'),
+      item('emissInfortuniConducente', 'Infortuni conducente', 'Contratti emessi', 'shield-alert'),
     ],
   },
   {

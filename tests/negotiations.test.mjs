@@ -285,7 +285,13 @@ test('manual counters preserve proposal counts and never become negative', async
   await service.adjustDetailedReportCount('incassi', -1);
   assert.deepEqual(globalThis.negotiationStore['daily_reports/riccardo_' + getItalyDate()].values, { smeg: 1, incassi: 0 });
   await service.adjustDetailedReportCount('emissProtection', 1);
-  assert.deepEqual(globalThis.negotiationStore['daily_reports/riccardo_' + getItalyDate()].values, { smeg: 1, incassi: 0, emissProtection: 1 });
+  await service.adjustDetailedReportCount('emissVita', 1);
+  await service.adjustDetailedReportCount('emissInfortuniConducente', 1);
+  await service.adjustDetailedReportCount('emissInfortuniConducente', 1);
+  await service.adjustDetailedReportCount('emissVita', -1);
+  assert.deepEqual(globalThis.negotiationStore['daily_reports/riccardo_' + getItalyDate()].values, {
+    smeg: 1, incassi: 0, emissProtection: 1, emissVita: 0, emissInfortuniConducente: 2,
+  });
   await assert.rejects(service.adjustDetailedReportCount('smeg', -1));
   for (const category of ['winbackMag25', 'prevRetailSe', 'emissRetailSe', 'vitarivConsegna', 'scegliAllianzGen26', 'unknown']) await assert.rejects(service.adjustDetailedReportCount(category, 1));
 });
