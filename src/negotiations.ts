@@ -12,7 +12,7 @@ import { hasReferralAccess, promotionReferralCommand, type ReferralIdentity } fr
 import { planReferralTransaction, referralDocument, writeReferralPeople } from './referralPersistence';
 import {
   customerMatchFromRecord, hasNegotiationsAccess, isCalendarDate, isCustomerActivityCategory, isProposalCategory, isValidFiscalCode, isValidVatNumber,
-  MOTOR_PROPOSAL_CATEGORY_ID, NEGOTIATIONS_COLLECTION, NEGOTIATION_CUSTOMERS_COLLECTION, normalizeFiscalCode, normalizeVehiclePlate,
+  MOTOR_PROPOSAL_CATEGORY_ID, NEGOTIATIONS_COLLECTION, NEGOTIATION_CUSTOMERS_COLLECTION, NEGOTIATION_NOTES_MAX_LENGTH, normalizeFiscalCode, normalizeVehiclePlate,
   VITARIV_DELIVERIES_COLLECTION, readNegotiationContacts, validateCustomer,
   type CustomerDetails, type CustomerMatch, type MotorQuoteDetails, type Negotiation, type NegotiationContacts, type NegotiationStatus,
 } from './negotiationModel';
@@ -299,6 +299,16 @@ export async function adjustDetailedReportCount(categoryId: string, delta: numbe
 export async function setNegotiationStatus(id: string, status: NegotiationStatus): Promise<void> {
   requireNegotiationsUser();
   await updateDoc(doc(db, NEGOTIATIONS_COLLECTION, id), { status, updatedAt: serverTimestamp() });
+}
+
+export async function setNegotiationNotes(id: string, value: string): Promise<void> {
+  const { employee } = requireNegotiationsUser();
+  if (!employee.negotiationNotesEnabled) throw new Error('Funzione riservata ai profili abilitati.');
+  const notes = value.trim();
+  if (notes.length > NEGOTIATION_NOTES_MAX_LENGTH) {
+    throw new Error(`Le note possono contenere al massimo ${NEGOTIATION_NOTES_MAX_LENGTH} caratteri.`);
+  }
+  await updateDoc(doc(db, NEGOTIATIONS_COLLECTION, id), { notes, updatedAt: serverTimestamp() });
 }
 
 function errorCode(error: unknown): string {

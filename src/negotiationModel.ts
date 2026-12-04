@@ -2,6 +2,7 @@ import { differenceInCalendarDays, isValid, parseISO } from 'date-fns';
 import { getAuthorizedEmployee } from './constants';
 
 export const NEGOTIATIONS_COLLECTION = 'negotiation_test_deals';
+export const NEGOTIATION_NOTES_MAX_LENGTH = 1000;
 export const NEGOTIATION_CUSTOMERS_COLLECTION = 'negotiation_test_customers';
 export const VITARIV_DELIVERIES_COLLECTION = 'negotiation_test_deliveries';
 export const MOTOR_PROPOSAL_CATEGORY_ID = 'prevMotorSe';
@@ -59,6 +60,7 @@ export type Negotiation = CustomerDetails & MotorQuoteDetails & {
   proposalLabel: string;
   proposalDate: string;
   status: NegotiationStatus;
+  notes?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 };

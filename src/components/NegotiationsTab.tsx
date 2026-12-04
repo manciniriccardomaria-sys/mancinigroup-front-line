@@ -4,10 +4,10 @@ import { getItalyDate } from '../lib/utils';
 import { PILOT_REPORT_CATEGORIES, PILOT_RETIRED_CATEGORIES } from '../pilotReportCatalog';
 import { DEFAULT_REPORT_CATEGORIES, getReportCategoryIcon } from '../reportCatalog';
 import {
-  daysSinceProposal, EMPTY_NEGOTIATION_FILTERS, filterNegotiations, getNegotiationCustomerName, getNegotiationSourceKey,
+  daysSinceProposal, EMPTY_NEGOTIATION_FILTERS, filterNegotiations, getNegotiationCustomerName, getNegotiationSourceKey, NEGOTIATION_NOTES_MAX_LENGTH,
   type Negotiation, type NegotiationFilters, type NegotiationStatus,
 } from '../negotiationModel';
-import { getNegotiationErrorMessage, setNegotiationStatus, subscribeToNegotiations } from '../negotiations';
+import { getNegotiationErrorMessage, setNegotiationNotes, setNegotiationStatus, subscribeToNegotiations } from '../negotiations';
 
 const STATUS_LABELS: Record<NegotiationStatus, string> = { open: 'In corso', ko: 'KO', ok: 'OK' };
 const STATUS_STYLES: Record<NegotiationStatus, string> = {
@@ -20,11 +20,59 @@ const categoryIcons = new Map(
     .map(category => [category.id, category.iconKey]),
 );
 const filterClass = 'mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700';
-const rowColumns = 'lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.35fr)_minmax(6rem,0.65fr)_7.5rem]';
+const rowColumnsWithNotes = 'lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(5rem,0.65fr)_7.5rem_minmax(9rem,1fr)]';
+const rowColumnsWithoutNotes = 'lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.35fr)_minmax(6rem,0.65fr)_7.5rem]';
 
 const displayDate = (value: string) => value.split('-').reverse().join('/');
 
-export default function NegotiationsTab() {
+function NegotiationNotes({ item, disabled }: { item: Negotiation; disabled: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const notes = item.notes ?? '';
+  const customerName = getNegotiationCustomerName(item);
+  const canSave = !disabled && !saving && draft !== null && draft.trim() !== notes;
+
+  return (
+    <form onSubmit={async event => {
+      event.preventDefault();
+      if (!canSave) return;
+      setSaving(true);
+      setError('');
+      try {
+        await setNegotiationNotes(item.id, draft);
+        setDraft(null);
+      } catch (error) {
+        setError(getNegotiationErrorMessage(error));
+      } finally {
+        setSaving(false);
+      }
+    }}>
+      <p className="text-xs font-semibold text-slate-700 lg:hidden">Note (facoltative)</p>
+      <textarea value={draft ?? notes} aria-label={`Note facoltative per ${customerName}`}
+        onChange={event => {
+          const value = event.target.value;
+          setDraft(value === notes ? null : value);
+          setError('');
+        }}
+        rows={2} maxLength={NEGOTIATION_NOTES_MAX_LENGTH} placeholder="Aggiungi una nota…"
+        disabled={disabled} readOnly={saving} className={`${filterClass} block resize-y lg:mt-0`} />
+      {error && <p role="alert" className="mt-1 text-xs text-red-700">{error}</p>}
+      {draft !== null && <div className="mt-2 flex items-center gap-2">
+        <button type="submit" disabled={!canSave}
+          aria-label={`Salva note per ${customerName}`}
+          className="rounded-lg bg-[#003781] px-3 py-2 text-xs font-bold text-white disabled:opacity-40">
+          {saving ? 'Salvataggio…' : 'Salva note'}
+        </button>
+        <button type="button" disabled={saving} onClick={() => { setDraft(null); setError(''); }}
+          className="px-2 py-2 text-xs font-bold text-slate-600 hover:underline disabled:opacity-40">Annulla</button>
+      </div>}
+    </form>
+  );
+}
+
+export default function NegotiationsTab({ notesEnabled = false }: { notesEnabled?: boolean }) {
+  const rowColumns = notesEnabled ? rowColumnsWithNotes : rowColumnsWithoutNotes;
   const [items, setItems] = useState<Negotiation[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -160,7 +208,7 @@ export default function NegotiationsTab() {
               <span className="text-xs font-semibold text-slate-600">Fonte</span> {label}
             </h3>
             <div aria-hidden="true" className={`hidden gap-x-4 border-b border-slate-200 bg-slate-50 px-5 py-2.5 text-xs font-semibold text-slate-600 lg:grid ${rowColumns}`}>
-              <span>Proposta</span><span>Cliente</span><span>Data proposta</span><span>Stato</span>
+              <span>Proposta</span><span>Cliente</span><span>Data proposta</span><span>Stato</span>{notesEnabled && <span>Note (facoltative)</span>}
             </div>
             <ul role="list" className="divide-y divide-slate-200">
               {group.map(item => {
@@ -209,6 +257,9 @@ export default function NegotiationsTab() {
                       </select>
                       {updatingId === item.id && <p role="status" className="mt-1 text-xs text-slate-600">Salvataggio...</p>}
                     </div>
+                    {notesEnabled && <div className="col-span-2 min-w-0 lg:col-span-1">
+                      <NegotiationNotes item={item} disabled={Boolean(loadError)} />
+                    </div>}
                   </li>
                 );
               })}

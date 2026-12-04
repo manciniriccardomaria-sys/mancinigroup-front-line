@@ -46,7 +46,7 @@ service cloud.firestore {
     function negotiationProfile() {
       return {
         'manciniriccardo9@gmail.com': {
-          'ownerName': 'Riccardo collaboratore', 'sourceCodes': ['098'], 'sourceName': 'MANCINI RICCARDO MARIA'
+          'ownerName': 'Riccardo collaboratore', 'sourceCodes': ['098'], 'sourceName': 'MANCINI RICCARDO MARIA', 'notesEnabled': true
         },
         'b.marinamancinigroup@gmail.com': {
           'ownerName': 'Marina Bartoli', 'sourceCodes': ['005', '043'], 'sourceName': 'BARTOLI MARINA ANGELA'
@@ -136,7 +136,7 @@ service cloud.firestore {
           'ownerUid', 'ownerName', 'fiscalCode', 'firstName', 'lastName', 'birthDate', 'phone', 'email',
           'identifierKind', 'vatNumber', 'companyName',
           'sourceCode', 'sourceName', 'categoryId', 'proposalLabel', 'proposalDate',
-          'status', 'createdAt', 'updatedAt', 'vehiclePlate', 'coverageStartDate', 'referrerCode'
+          'status', 'createdAt', 'updatedAt', 'vehiclePlate', 'coverageStartDate', 'referrerCode', 'notes'
         ]) && isValidNegotiationCustomer(data) &&
         isValidNegotiationSource(data) && hasValidActivityReferral(data) &&
         data.categoryId in [
@@ -146,7 +146,9 @@ service cloud.firestore {
         ] &&
         data.proposalLabel is string && data.proposalLabel.size() > 0 && data.proposalLabel.size() < 150 &&
         data.proposalDate is string && data.proposalDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
-        hasValidMotorQuoteDetails(data) && data.status in ['open', 'ko', 'ok'] && data.createdAt is timestamp;
+        hasValidMotorQuoteDetails(data) && data.status in ['open', 'ko', 'ok'] && data.createdAt is timestamp &&
+        (!('notes' in data) ||
+          (negotiationProfile().get('notesEnabled', false) && data.notes is string && data.notes.size() <= 1000));
     }
 
     function ownsReportId(reportId) {
@@ -556,7 +558,7 @@ service cloud.firestore {
         request.resource.data.status == 'open' && request.resource.data.createdAt == request.time;
       allow update: if ownsNegotiationId(dealId) && resource.data.ownerUid == request.auth.uid &&
         isValidNegotiation(request.resource.data) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']);
     }
 
     match /negotiation_test_deliveries/{deliveryId} {

@@ -59,6 +59,7 @@ export interface AuthorizedEmployee {
   email: string;
   sourceCodes: readonly string[];
   negotiationsEnabled?: boolean;
+  negotiationNotesEnabled?: boolean;
   referralsEnabled?: boolean;
   referralTypographyEnabled?: boolean;
   defaultNegotiationSourceCode?: string;
@@ -71,6 +72,7 @@ export const AUTHORIZED_EMPLOYEES: readonly AuthorizedEmployee[] = [
     email: 'manciniriccardo9@gmail.com',
     sourceCodes: ['098'],
     negotiationsEnabled: true,
+    negotiationNotesEnabled: true,
     referralsEnabled: true,
     referralTypographyEnabled: true,
     canHelpOtherSources: false,

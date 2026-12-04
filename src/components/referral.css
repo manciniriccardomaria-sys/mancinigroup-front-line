@@ -64,6 +64,8 @@
 .referral-avatar { background: #e7f0ff; font-size: .86rem; font-weight: 760; }
 .referral-card-identity { min-width: 0; }
 .referral-card-identity h3, .employee-referral-typography .employee-item-title { font-weight: 745; font-size: .97rem; line-height: 1.2; overflow-wrap: anywhere; }
+.referral-card-name { color: var(--ref-blue); text-align: start; text-decoration: underline; text-underline-offset: .16em; cursor: pointer; }
+.referral-card-name:hover { color: #00295f; }
 .referral-card-identity > span, .referral-profile-id strong { color: var(--ref-muted); font-family: ui-monospace, monospace; font-size: .74rem; }
 .referral-card-section { padding: 0 15px 10px; }
 .referral-card-count { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; color: var(--ref-muted); font-size: .75rem; font-weight: 660; }
@@ -76,8 +78,6 @@
 .referral-slot-icon { display: grid; place-items: center; width: 20px; height: 20px; color: #607995; flex: none; }
 .referral-slot-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .referral-slot-person, .referral-slot-empty { min-height: 42px; }
-.referral-slot-person { cursor: pointer; }
-.referral-slot-person:hover { background: var(--ref-soft); border-color: var(--ref-line); }
 .referral-person-lines { display: grid; min-width: 0; gap: 1px; }
 .referral-tracking-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; color: var(--ref-muted); font-size: .69rem; }
 .referral-product-label { overflow-wrap: anywhere; font-weight: 550; }
@@ -88,18 +88,15 @@
 .referral-status[data-status=ko] { background: #fce4e4; color: #922f32; }
 .referral-slot-empty { border-color: #cddbea; border-style: dashed; background: #fff; color: var(--ref-blue); cursor: pointer; }
 .referral-slot-empty:hover { background: var(--ref-soft); }
-.referral-nested-icon { margin-left: auto; flex: none; color: #187b6a; }
-.referral-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; border-top: 1px solid #e8eef5; padding: 4px 12px; min-height: 45px; margin-top: auto; }
-.referral-card-link {
-  display: inline-flex; align-items: center; gap: 7px; padding: 4px; min-height: 34px; border-radius: 5px;
-  color: var(--ref-blue); font-size: .78rem; font-weight: 730; cursor: pointer;
-}
-.referral-card-link:hover { text-decoration: underline; }
-.referral-extra { background: var(--ref-soft); border-radius: 8px; padding: 2px 7px; font-size: .68rem; }
+.referral-card-footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; border-top: 1px solid #e8eef5; padding: 4px 12px; min-height: 45px; margin-top: auto; }
+.referral-extra { margin-inline-end: auto; background: var(--ref-soft); border-radius: 8px; padding: 2px 7px; font-size: .68rem; }
 .referral-icon-button {
   display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px;
   border-radius: 8px; background: #fff; color: var(--ref-blue); cursor: pointer;
 }
+.referral-slot-actions { display: flex; flex: none; gap: 4px; margin-inline-start: auto; }
+.referral-slot-actions .referral-icon-button { width: 30px; height: 30px; }
+.referral-slot-actions .referral-slot-profile { color: #187b6a; }
 .referral-extend { width: 32px; height: 32px; background: var(--ref-soft); }
 .referral-extend:hover { background: #dceaff; }
 .referral-card-actions { display: flex; align-items: center; gap: 6px; }

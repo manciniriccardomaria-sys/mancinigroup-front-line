@@ -527,6 +527,20 @@ test('lookup uses saved separate names first and otherwise finds imported client
   assert.equal(await service.findNegotiationCustomer(customer.fiscalCode), null);
 });
 
+test('negotiation notes support multiline text and clearing without touching the outcome or counters', async () => {
+  reset();
+  const ref = { name: 'negotiation_test_deals', id: 'riccardo_deal-1' };
+  await service.setNegotiationNotes(ref.id, '  Richiamare venerdì.\nInviare il preventivo.  ');
+  await service.setNegotiationNotes(ref.id, '  ');
+  await assert.rejects(service.setNegotiationNotes(ref.id, 'a'.repeat(model.NEGOTIATION_NOTES_MAX_LENGTH + 1)), /al massimo/);
+  globalThis.negotiationUser = { uid: 'marina', email: marinaEmail };
+  await assert.rejects(service.setNegotiationNotes('marina_deal-1', 'Una nota'), /profili abilitati/);
+  assert.deepEqual(globalThis.negotiationWrites, [
+    { ref, data: { notes: 'Richiamare venerdì.\nInviare il preventivo.', updatedAt: 'server-time' } },
+    { ref, data: { notes: '', updatedAt: 'server-time' } },
+  ]);
+});
+
 test('OK/KO updates the outcome without changing proposal dates or counters', async () => {
   reset();
   await service.setNegotiationStatus('riccardo_deal-1', 'ok');

@@ -423,7 +423,7 @@ export default function EmployeeDashboard() {
           key={initialWinbackGroup ?? 'calendar'}
           initialWinbackGroup={initialWinbackGroup}
         />}
-        {negotiationsEnabled && selectedView === 'negotiations' && <NegotiationsTab />}
+        {negotiationsEnabled && selectedView === 'negotiations' && <NegotiationsTab notesEnabled={employee?.negotiationNotesEnabled} />}
         {referralsEnabled && selectedView === 'referral' && <ReferralPanel store={referralStore} initialSelection={selectedReferrer} />}
 
         {selectedView === 'report' && (

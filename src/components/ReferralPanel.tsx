@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowRight, ChevronDown, ChevronRight, GitBranch, GitFork, Network, Plus, Search, UserRound, UsersRound } from 'lucide-react';
+import { ChevronDown, ChevronRight, GitBranch, GitFork, Network, Pencil, Plus, Search, UserRound, UsersRound } from 'lucide-react';
 import { normalizeFiscalCode } from '../negotiationModel';
 import {
   DEFAULT_REFEREE_SLOTS, DEFAULT_REFERRAL_TRACKING, REFERRAL_CONTACT_LABELS, REFERRAL_OUTCOME_LABELS, REFERRAL_PRODUCTS,
@@ -51,6 +51,7 @@ export default function ReferralPanel({ store, initialSelection = '', showHeadin
   const selected = byCode.get(selectedCode);
   const trackingPerson = byCode.get(trackingCode);
   const diagramPerson = byCode.get(diagramCode);
+  const openProfile = (person: ReferralPerson) => setSelectedCode(person.fiscalCode);
   const openTracking = (person: ReferralPerson) => setTrackingCode(person.fiscalCode);
   const updatePerson: UpdatePerson = (code, changes) => {
     setPeople(current => current?.map(person => person.fiscalCode === code ? { ...person, ...changes } : person) ?? null);
@@ -84,7 +85,7 @@ export default function ReferralPanel({ store, initialSelection = '', showHeadin
       </div>
       : <div className="referral-grid">
         {shown.map(person => <ReferralCard key={person.fiscalCode} person={person} referees={byReferrer.get(person.fiscalCode) ?? []}
-          open={() => setSelectedCode(person.fiscalCode)} add={() => { setSelectedCode(person.fiscalCode); setEditor({ kind: 'referee', person }); }}
+          openProfile={openProfile} add={() => { openProfile(person); setEditor({ kind: 'referee', person }); }}
           openTracking={openTracking} openDiagram={() => setDiagramCode(person.fiscalCode)} />)}
       </div>}
 
@@ -129,8 +130,8 @@ function DiagramButton({ person, open }: { person: ReferralPerson; open: () => v
     aria-label={`Visualizza ramificazioni di ${referralName(person)}`} onClick={open}><GitFork size={16} aria-hidden="true" /></button>;
 }
 
-function ReferralCard({ person, referees, open, add, openTracking, openDiagram }: {
-  person: ReferralPerson; referees: ReferralPerson[]; open: () => void; add: () => void;
+function ReferralCard({ person, referees, openProfile, add, openTracking, openDiagram }: {
+  person: ReferralPerson; referees: ReferralPerson[]; openProfile: (person: ReferralPerson) => void; add: () => void;
   openTracking: (person: ReferralPerson) => void; openDiagram: () => void;
 }) {
   const extra = Math.max(0, referees.length - DEFAULT_REFEREE_SLOTS);
@@ -138,19 +139,31 @@ function ReferralCard({ person, referees, open, add, openTracking, openDiagram }
   return <article className="referral-card">
     <div className="referral-card-head">
       <Avatar person={person} />
-      <div className="referral-card-identity"><h3>{referralName(person)}</h3><span>CF · ••••{person.fiscalCode.slice(-4)}</span></div>
+      <div className="referral-card-identity">
+        <h3><button type="button" className="referral-card-name" aria-haspopup="dialog" onClick={() => openProfile(person)}>{referralName(person)}</button></h3>
+        <span>CF · ••••{person.fiscalCode.slice(-4)}</span>
+      </div>
     </div>
     <div className="referral-card-section">
       <div className="referral-card-count"><span>Referee diretti</span><strong>{referees.length}</strong></div>
       <ul className="referral-slots">
         {slots.map((referee, index) => <li key={index}>
-          {referee ? <button type="button" className="referral-slot referral-slot-person" onClick={() => openTracking(referee)}>
-            <span className="referral-slot-icon"><UserRound size={14} /></span>
-            <span className="referral-person-lines"><span className="referral-slot-name"><span className="sr-only">Trattativa di </span>{referralName(referee)}</span>
+          {referee ? <div className="referral-slot referral-slot-person">
+            <span className="referral-slot-icon" aria-hidden="true"><UserRound size={14} /></span>
+            <span className="referral-person-lines"><span className="referral-slot-name">{referralName(referee)}</span>
               <ReferralTrackingSummary person={referee} />
             </span>
-            {referee.isReferrer && <GitBranch size={15} className="referral-nested-icon" aria-label="Anche referrer" />}
-          </button> : <button type="button" className="referral-slot referral-slot-empty"
+            <div className="referral-slot-actions">
+              <button type="button" className="referral-icon-button" title="Modifica trattativa"
+                aria-label={`Modifica trattativa di ${referralName(referee)}`} aria-haspopup="dialog" onClick={() => openTracking(referee)}>
+                <Pencil size={15} aria-hidden="true" />
+              </button>
+              {referee.isReferrer && <button type="button" className="referral-icon-button referral-slot-profile" title="Profilo referrer"
+                aria-label={`Apri profilo di ${referralName(referee)}`} aria-haspopup="dialog" onClick={() => openProfile(referee)}>
+                <GitBranch size={16} aria-hidden="true" />
+              </button>}
+            </div>
+          </div> : <button type="button" className="referral-slot referral-slot-empty"
             aria-label={`Aggiungi referee ${index + 1} a ${referralName(person)}`} onClick={add}>
             <span className="referral-slot-icon"><Plus size={14} /></span>Aggiungi referee
           </button>}
@@ -158,9 +171,7 @@ function ReferralCard({ person, referees, open, add, openTracking, openDiagram }
       </ul>
     </div>
     <div className="referral-card-footer">
-      <button type="button" className="referral-card-link" aria-label={`Apri profilo di ${referralName(person)}`} onClick={open}>
-        Apri profilo{extra > 0 && <span className="referral-extra">+{extra} {extra === 1 ? 'altro' : 'altri'}</span>}<ArrowRight size={16} />
-      </button>
+      {extra > 0 && <span className="referral-extra">+{extra} {extra === 1 ? 'altro' : 'altri'}</span>}
       <div className="referral-card-actions">
         <DiagramButton person={person} open={openDiagram} />
         {referees.length >= DEFAULT_REFEREE_SLOTS && <button type="button" className="referral-icon-button referral-extend" title="Aggiungi un altro referee" aria-label={`Aggiungi un altro referee a ${referralName(person)}`} onClick={add}><Plus size={18} /></button>}
