@@ -71,8 +71,8 @@ export function ReferralFormDialog({ editor, store, onClose, onSaved }: {
   </ReferralDialog>;
 }
 
-export function ReferralTrackingDialog({ person, store, onClose }: {
-  person: ReferralPerson; store: ReferralStore; onClose: () => void;
+export function ReferralTrackingDialog({ person, store, onClose, onSaved }: {
+  person: ReferralPerson; store: ReferralStore; onClose: () => void; onSaved: (tracking: ReferralTracking) => void;
 }) {
   const [tracking, setTracking] = useState(person.tracking ?? DEFAULT_REFERRAL_TRACKING);
   const [saving, setSaving] = useState(false);
@@ -84,7 +84,8 @@ export function ReferralTrackingDialog({ person, store, onClose }: {
     setSaving(true);
     setError('');
     try {
-      await store.updateTracking(person.fiscalCode, tracking);
+      const saved = await store.updateTracking(person.fiscalCode, tracking);
+      onSaved(saved);
       onClose();
     } catch (reason) {
       setError(reason instanceof Error && !('code' in reason) ? reason.message : 'Salvataggio non riuscito. Riprova.');

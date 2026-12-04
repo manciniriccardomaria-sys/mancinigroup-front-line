@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ChevronRight, GitBranch, GitFork, Network, Plus, Search, UserRound, UsersRound } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowRight, ChevronDown, ChevronRight, GitBranch, GitFork, Network, Plus, Search, UserRound, UsersRound } from 'lucide-react';
 import { normalizeFiscalCode } from '../negotiationModel';
 import {
-  DEFAULT_REFEREE_SLOTS, DEFAULT_REFERRAL_TRACKING, REFERRAL_CONTACT_LABELS, REFERRAL_OUTCOME_LABELS,
-  referralName, referralProductLabel, type ReferralPerson, type ReferralStore,
+  DEFAULT_REFEREE_SLOTS, DEFAULT_REFERRAL_TRACKING, REFERRAL_CONTACT_LABELS, REFERRAL_OUTCOME_LABELS, REFERRAL_PRODUCTS,
+  mergeReferralTracking, referralName, referralProductLabel, type ReferralPerson, type ReferralStore, type ReferralTracking,
 } from '../referralModel';
 import { ReferralDialog, ReferralFormDialog, ReferralTrackingDialog, type ReferralEditor } from './ReferralDialog';
 import ReferrerProducts from './ReferrerProducts';
@@ -11,6 +11,7 @@ import ReferralDiagram from './ReferralDiagram';
 import './referral.css';
 
 type ReferralIndex = Map<string, ReferralPerson[]>;
+type UpdatePerson = (code: string, changes: Partial<Pick<ReferralPerson, 'isReferrer' | 'tracking'>>) => void;
 
 export default function ReferralPanel({ store, initialSelection = '', showHeading = true }: {
   store: ReferralStore; initialSelection?: string; showHeading?: boolean;
@@ -51,6 +52,9 @@ export default function ReferralPanel({ store, initialSelection = '', showHeadin
   const trackingPerson = byCode.get(trackingCode);
   const diagramPerson = byCode.get(diagramCode);
   const openTracking = (person: ReferralPerson) => setTrackingCode(person.fiscalCode);
+  const updatePerson: UpdatePerson = (code, changes) => {
+    setPeople(current => current?.map(person => person.fiscalCode === code ? { ...person, ...changes } : person) ?? null);
+  };
 
   return <section className="referral-panel" aria-label="Rete referral">
     <div className="referral-intro">
@@ -106,11 +110,12 @@ export default function ReferralPanel({ store, initialSelection = '', showHeadin
           </div>
           {byReferrer.has(selected.fiscalCode)
             ? <ReferralBranch people={byReferrer.get(selected.fiscalCode)!} index={byReferrer}
-              path={new Set([selected.fiscalCode])} open={setSelectedCode} promote={person => setEditor({ kind: 'referrer', person })} openTracking={openTracking} />
+              path={new Set([selected.fiscalCode])} store={store} updatePerson={updatePerson} />
             : <p className="referral-empty">Questo referrer non ha ancora clienti segnalati.</p>}
         </div>
       </ReferralDialog>}
-    {trackingPerson && <ReferralTrackingDialog person={trackingPerson} store={store} onClose={() => setTrackingCode('')} />}
+    {trackingPerson && <ReferralTrackingDialog person={trackingPerson} store={store}
+      onSaved={tracking => updatePerson(trackingPerson.fiscalCode, { tracking })} onClose={() => setTrackingCode('')} />}
     {diagramPerson && <ReferralDiagram key={diagramPerson.fiscalCode} root={diagramPerson} index={byReferrer} onClose={() => setDiagramCode('')} />}
   </section>;
 }
@@ -173,30 +178,104 @@ function ReferralTrackingSummary({ person }: { person: ReferralPerson }) {
   </span>;
 }
 
-function ReferralBranch({ people, index, path, open, promote, openTracking }: {
-  people: ReferralPerson[]; index: ReferralIndex; path: Set<string>; open: (code: string) => void;
-  promote: (person: ReferralPerson) => void; openTracking: (person: ReferralPerson) => void;
+function ReferralBranch({ people, index, path, store, updatePerson }: {
+  people: ReferralPerson[]; index: ReferralIndex; path: Set<string>; store: ReferralStore; updatePerson: UpdatePerson;
 }) {
-  const [expanded, setExpanded] = useState<string[]>([]);
   return <ul className="referral-tree">
-    {people.filter(person => !path.has(person.fiscalCode)).map(person => {
-      const descendants = index.get(person.fiscalCode) ?? [];
-      const isExpanded = expanded.includes(person.fiscalCode);
-      return <li key={person.fiscalCode}>
-        <button type="button" className="referral-tree-node" aria-expanded={isExpanded} onClick={() => setExpanded(current =>
-          current.includes(person.fiscalCode) ? current.filter(code => code !== person.fiscalCode) : [...current, person.fiscalCode])}>
-          <ChevronRight className="referral-chevron" size={16} />
-          <span className="referral-person-lines"><span>{referralName(person)}</span><ReferralTrackingSummary person={person} /></span>
-          {person.isReferrer && <small>{descendants.length} {descendants.length === 1 ? 'segnalazione' : 'segnalazioni'}</small>}
-        </button>
-        {isExpanded && <div className="referral-tree-content">
-          <span>{person.fiscalCode}</span>
-          <button type="button" onClick={() => openTracking(person)}>Modifica trattativa</button>
-          {person.isReferrer ? <button type="button" onClick={() => open(person.fiscalCode)}>Apri profilo</button>
-            : <button type="button" onClick={() => promote(person)}>Crea profilo referrer</button>}
-          {!!descendants.length && <ReferralBranch people={descendants} index={index} path={new Set([...path, person.fiscalCode])} open={open} promote={promote} openTracking={openTracking} />}
-        </div>}
-      </li>;
-    })}
+    {people.filter(person => !path.has(person.fiscalCode)).map(person =>
+      <ReferralBranchRow key={person.fiscalCode} person={person} index={index} path={path} store={store} updatePerson={updatePerson} />)}
   </ul>;
+}
+
+function ReferralBranchRow({ person, index, path, store, updatePerson }: {
+  person: ReferralPerson; index: ReferralIndex; path: Set<string>; store: ReferralStore; updatePerson: UpdatePerson;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [pendingTracking, setPendingTracking] = useState<ReferralTracking>();
+  const [promoting, setPromoting] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const descendants = index.get(person.fiscalCode) ?? [];
+  const name = referralName(person);
+  const tracking = pendingTracking ?? person.tracking ?? DEFAULT_REFERRAL_TRACKING;
+
+  async function changeTracking(changes: Partial<ReferralTracking>) {
+    if (pendingTracking) return;
+    setError('');
+    setMessage('');
+    try {
+      setPendingTracking(mergeReferralTracking(person.tracking, changes));
+      const saved = await store.updateTracking(person.fiscalCode, changes);
+      updatePerson(person.fiscalCode, { tracking: saved });
+      setMessage('Trattativa aggiornata.');
+    } catch (reason) {
+      setError(reason instanceof Error && !('code' in reason) ? reason.message : 'Aggiornamento della trattativa non riuscito.');
+    } finally {
+      setPendingTracking(undefined);
+    }
+  }
+
+  async function promote() {
+    if (promoting || person.isReferrer) return;
+    setPromoting(true);
+    setError('');
+    setMessage('');
+    try {
+      await store.save({ referrer: person });
+      updatePerson(person.fiscalCode, { isReferrer: true });
+      setMessage(`${name} ora è referrer.`);
+    } catch (reason) {
+      setError(reason instanceof Error && !('code' in reason) ? reason.message : 'Creazione del profilo referrer non riuscita.');
+    } finally {
+      setPromoting(false);
+    }
+  }
+
+  return <li>
+    <div className="referral-tree-row">
+      <div className="referral-tree-title">
+        {descendants.length > 0
+          ? <button type="button" className="referral-tree-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+            <ChevronRight className="referral-chevron" size={16} aria-hidden="true" />
+            <span>{name}</span><small>{descendants.length} {descendants.length === 1 ? 'segnalazione' : 'segnalazioni'}</small>
+          </button>
+          : <strong>{name}</strong>}
+        {!person.isReferrer && <button type="button" className="referral-icon-button referral-promote"
+          aria-label={`Rendi ${name} referrer`} title="Rendi referrer" disabled={promoting} onClick={() => void promote()}>
+          <GitFork size={15} aria-hidden="true" /><Plus size={10} strokeWidth={3} aria-hidden="true" />
+        </button>}
+        {person.isReferrer && descendants.length === 0 && <span className="referral-tree-role">Referrer</span>}
+      </div>
+      <div className="referral-tree-chips">
+        <TrackingChip label={`Prodotto di ${name}`} value={tracking.productId} disabled={Boolean(pendingTracking)}
+          onChange={productId => void changeTracking({ productId })}>
+          <option value="">Prodotto da definire</option>
+          {REFERRAL_PRODUCTS.map(product => <option key={product.id} value={product.id}>{product.label}</option>)}
+        </TrackingChip>
+        <TrackingChip label={`Contatto di ${name}`} value={tracking.contactStatus} status={tracking.contactStatus} disabled={Boolean(pendingTracking)}
+          onChange={contactStatus => void changeTracking({ contactStatus: contactStatus as ReferralTracking['contactStatus'] })}>
+          {Object.entries(REFERRAL_CONTACT_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </TrackingChip>
+        <TrackingChip label={`Esito di ${name}`} value={tracking.outcome} status={tracking.outcome}
+          disabled={Boolean(pendingTracking) || tracking.contactStatus === 'da_contattare'}
+          title={tracking.contactStatus === 'da_contattare' ? 'Imposta Contattato per modificare l’esito' : undefined}
+          onChange={outcome => void changeTracking({ outcome: outcome as ReferralTracking['outcome'] })}>
+          {Object.entries(REFERRAL_OUTCOME_LABELS).map(([id, label]) => <option key={id} value={id}>{id === 'open' ? 'Esito da definire' : label}</option>)}
+        </TrackingChip>
+      </div>
+      {error && <p className="referral-tree-error" role="alert">{error}</p>}
+      <span className="sr-only" role="status">{pendingTracking || promoting ? 'Salvataggio…' : message}</span>
+    </div>
+    {expanded && descendants.length > 0 &&
+      <ReferralBranch people={descendants} index={index} path={new Set([...path, person.fiscalCode])} store={store} updatePerson={updatePerson} />}
+  </li>;
+}
+
+function TrackingChip({ label, value, status, title, disabled, children, onChange }: {
+  label: string; value: string; status?: string; title?: string; disabled: boolean; children: ReactNode; onChange: (value: string) => void;
+}) {
+  return <span className="referral-tracking-chip referral-status" data-status={status} title={title}>
+    <select aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>{children}</select>
+    <ChevronDown size={12} aria-hidden="true" />
+  </span>;
 }

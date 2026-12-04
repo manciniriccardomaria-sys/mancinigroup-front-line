@@ -3,7 +3,7 @@ import { auth, db } from './firebase';
 import { getAuthorizedEmployee } from './constants';
 import { isValidFiscalCode, normalizeFiscalCode } from './negotiationModel';
 import { findNegotiationCustomer } from './negotiations';
-import { hasReferralAccess, validateReferralTracking, type ReferralStore } from './referralModel';
+import { hasReferralAccess, mergeReferralTracking, type ReferralStore } from './referralModel';
 import { REFERRAL_COLLECTION, planReferralTransaction, readReferralPerson, referralDocument, writeReferralPeople } from './referralPersistence';
 import { detectSferaProducts, validateManualReferralProducts } from './referralOwnedProducts';
 
@@ -34,8 +34,16 @@ export const referralStore: ReferralStore = {
     });
   },
 
-  async updateTracking(fiscalCode, tracking) {
-    await updateDoc(referralDocument(fiscalCode), { tracking: validateReferralTracking(tracking), updatedAt: serverTimestamp() });
+  async updateTracking(fiscalCode, changes) {
+    const ref = referralDocument(fiscalCode);
+    return runTransaction(db, async transaction => {
+      const data = (await transaction.get(ref)).data();
+      if (!data?.referrerCode) throw new Error('Cliente segnalato non trovato.');
+      const person = readReferralPerson(data, fiscalCode);
+      const tracking = mergeReferralTracking(person.tracking, changes);
+      transaction.update(ref, { tracking, updatedAt: serverTimestamp() });
+      return tracking;
+    });
   },
 
   async readSferaProducts(fiscalCode) {

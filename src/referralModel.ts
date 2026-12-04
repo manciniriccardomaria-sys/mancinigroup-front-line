@@ -59,7 +59,7 @@ export type ReferralStore = {
   subscribe: (onData: (people: ReferralPerson[]) => void, onError: () => void) => () => void;
   lookup: (fiscalCode: string) => Promise<ReferralLookup | null>;
   save: (command: ReferralCommand) => Promise<ReferralPerson>;
-  updateTracking: (fiscalCode: string, tracking: ReferralTracking) => Promise<void>;
+  updateTracking: (fiscalCode: string, changes: Partial<ReferralTracking>) => Promise<ReferralTracking>;
   readSferaProducts: (fiscalCode: string) => Promise<ReferralSferaProducts>;
   saveManualProducts: (fiscalCode: string, productIds: string[]) => Promise<void>;
 };
@@ -84,6 +84,12 @@ export function validateReferralTracking({ productId, contactStatus, outcome }: 
     throw new Error('Imposta il cliente come contattato prima di registrare l’esito.');
   }
   return { productId, contactStatus, outcome };
+}
+
+export function mergeReferralTracking(current: ReferralTracking | undefined, changes: Partial<ReferralTracking>): ReferralTracking {
+  const tracking = { ...(current ?? DEFAULT_REFERRAL_TRACKING), ...changes };
+  if (changes.contactStatus === 'da_contattare' && changes.outcome === undefined) tracking.outcome = 'open';
+  return validateReferralTracking(tracking);
 }
 
 const evenCharacters = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
