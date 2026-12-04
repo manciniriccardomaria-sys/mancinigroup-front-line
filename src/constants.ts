@@ -60,6 +60,7 @@ export interface AuthorizedEmployee {
   sourceCodes: readonly string[];
   negotiationsEnabled?: boolean;
   referralsEnabled?: boolean;
+  referralTypographyEnabled?: boolean;
   defaultNegotiationSourceCode?: string;
   canHelpOtherSources?: boolean;
 }
@@ -71,6 +72,7 @@ export const AUTHORIZED_EMPLOYEES: readonly AuthorizedEmployee[] = [
     sourceCodes: ['098'],
     negotiationsEnabled: true,
     referralsEnabled: true,
+    referralTypographyEnabled: true,
     canHelpOtherSources: false,
   },
   {

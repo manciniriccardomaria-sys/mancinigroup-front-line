@@ -331,7 +331,7 @@ export default function EmployeeDashboard() {
   }
 
   return (
-    <div className={`min-h-screen bg-slate-50 ${negotiationsEnabled ? 'pb-4' : 'pb-12'}`}>
+    <div className={`min-h-screen bg-slate-50 ${employee?.referralTypographyEnabled ? 'employee-referral-typography' : ''} ${negotiationsEnabled ? 'pb-4' : 'pb-12'}`}>
       {/* Header */}
       <header className="bg-[#003781] text-white sticky top-0 z-10 shadow-md">
         <div className={`max-w-7xl mx-auto px-4 flex items-center justify-between ${negotiationsEnabled ? 'h-12' : 'h-16'}`}>
@@ -369,7 +369,7 @@ export default function EmployeeDashboard() {
           </div>
         )}
 
-        <div className={`grid grid-cols-1 ${negotiationsEnabled ? (referralsEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3') : 'sm:grid-cols-2'} bg-white border border-slate-200 rounded-lg w-full sm:w-fit ${negotiationsEnabled ? 'mb-2 p-0.5' : 'mb-4 p-1'}`}>
+        <div className={`employee-tab-bar grid grid-cols-1 ${negotiationsEnabled ? (referralsEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3') : 'sm:grid-cols-2'} bg-white border border-slate-200 rounded-lg w-full sm:w-fit ${negotiationsEnabled ? 'mb-2 p-0.5' : 'mb-4 p-1'}`}>
           <button
             type="button"
             onClick={() => setSelectedView('report')}
@@ -430,7 +430,7 @@ export default function EmployeeDashboard() {
           <section className={negotiationsEnabled ? 'space-y-2' : 'space-y-3'}>
             {!showReportHistory && objectives.enabled && report && (
               negotiationsEnabled ? <details className="rounded-lg border border-blue-200 bg-white px-3 py-1.5">
-                <summary className="cursor-pointer text-xs font-bold text-[#003781]">Obiettivi di oggi</summary>
+                <summary className="employee-section-title cursor-pointer text-xs font-bold text-[#003781]">Obiettivi di oggi</summary>
                 <DailyObjectivesPanel objectives={objectives} report={report} categories={categories} />
               </details> : <DailyObjectivesPanel
                 objectives={objectives}
@@ -442,7 +442,7 @@ export default function EmployeeDashboard() {
             <div className={negotiationsEnabled ? 'bg-white border border-slate-200 rounded-lg px-3 py-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2' : 'bg-white border border-slate-200 rounded-lg px-4 py-3'}>
               <div className={negotiationsEnabled ? 'flex flex-wrap items-center justify-between gap-2 flex-1' : 'flex flex-col sm:flex-row sm:items-center justify-between gap-3'}>
               <div>
-                <h2 className="font-bold text-slate-800">
+                <h2 className="employee-page-title font-bold text-slate-800">
                   {showReportHistory ? 'Storico attività svolte' : 'Rendicontazione giornaliera'}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -628,7 +628,7 @@ function DailyObjectivesPanel({
       <div className="px-4 py-3 bg-blue-50 border-b border-blue-100 flex items-center gap-2">
         <Target size={19} className="text-[#003781]" />
         <div>
-          <h2 className="font-bold text-slate-800">Obiettivi di oggi</h2>
+          <h2 className="employee-section-title font-bold text-slate-800">Obiettivi di oggi</h2>
           <p className="text-xs text-slate-500">Avanzamento della rendicontazione giornaliera.</p>
         </div>
       </div>

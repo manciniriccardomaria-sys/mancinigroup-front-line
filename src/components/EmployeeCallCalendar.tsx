@@ -499,7 +499,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
       <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
-            <h2 className="font-bold text-slate-800 flex items-center gap-2">
+            <h2 className="employee-page-title font-bold text-slate-800 flex items-center gap-2">
               <CalendarDays size={20} className="text-[#003781]" />
               Calendario chiamate
             </h2>
@@ -512,7 +512,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
             </p>
           </div>
 
-          <div className="inline-flex border border-slate-200 p-1 rounded-lg bg-slate-50">
+          <div className="employee-tab-bar inline-flex border border-slate-200 p-1 rounded-lg bg-slate-50">
             <button
               type="button"
               onClick={() => setSourceMode('mine')}
@@ -545,7 +545,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
           <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-700">Fonti da aiutare</h3>
+                <h3 className="employee-section-title text-sm font-bold text-slate-700">Fonti da aiutare</h3>
                 <p className="text-xs text-slate-500">
                   Calendario e clienti saranno filtrati sulla selezione.
                 </p>
@@ -615,7 +615,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
               >
                 <ChevronLeft size={19} />
               </button>
-              <h3 className="font-bold text-slate-800 capitalize">
+              <h3 className="employee-section-title font-bold text-slate-800 capitalize">
                 {format(visibleMonth, 'MMMM yyyy', { locale: it })}
               </h3>
               <button
@@ -733,7 +733,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
           <div className="p-4 min-w-0">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-4">
               <div>
-                <h3 className="font-bold text-slate-800 capitalize">
+                <h3 className="employee-section-title font-bold text-slate-800 capitalize">
                   {format(parseISO(selectedDate), 'EEEE d MMMM', { locale: it })}
                 </h3>
                 <p className="text-xs text-slate-500">
@@ -805,7 +805,7 @@ export default function EmployeeCallCalendar({ initialWinbackGroup }: {
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="font-bold text-slate-800">{task.clientName}</h4>
+                          <h4 className="employee-item-title font-bold text-slate-800">{task.clientName}</h4>
                           <span className="bg-blue-50 text-blue-700 px-2 py-1 rounded text-[10px] font-bold">
                             {getTaskCategoryLabel(task)}
                           </span>
@@ -966,7 +966,7 @@ function CalendarClientList({ list, tasks, onClose, onOpenCall, renderStatusCont
     >
       <div className="flex max-h-[85dvh] flex-col">
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 p-4 sm:p-5">
-          <h3 id="calendar-client-list-title" className="flex items-center gap-2 font-bold text-slate-800">
+          <h3 id="calendar-client-list-title" className="employee-dialog-title flex items-center gap-2 font-bold text-slate-800">
             <Icon size={20} className={color} aria-hidden="true" />
             {title}
           </h3>
@@ -1002,7 +1002,7 @@ function CalendarClientList({ list, tasks, onClose, onOpenCall, renderStatusCont
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="font-bold text-slate-800">{task.clientName}</h4>
+                      <h4 className="employee-item-title font-bold text-slate-800">{task.clientName}</h4>
                       {!renderStatusControls && (
                         <span className={`rounded bg-white px-2 py-1 text-[10px] font-bold ${color}`}>{status}</span>
                       )}

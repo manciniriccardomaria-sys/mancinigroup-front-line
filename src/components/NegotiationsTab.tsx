@@ -73,7 +73,7 @@ export default function NegotiationsTab() {
   return (
     <section className="space-y-4" aria-labelledby="negotiations-title">
       <div>
-        <h2 id="negotiations-title" className="flex items-center gap-2 text-xl font-bold text-slate-900">
+        <h2 id="negotiations-title" className="employee-page-title flex items-center gap-2 text-xl font-bold text-slate-900">
           <Handshake size={22} className="text-[#003781]" aria-hidden="true" /> Trattative
         </h2>
         {!loading && !loadError && (
@@ -156,7 +156,7 @@ export default function NegotiationsTab() {
         if (!group) return null;
         return (
           <section key={key} aria-label={`Fonte ${label}`} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <h3 className="flex flex-wrap items-baseline gap-x-2 border-b border-slate-200 px-4 py-3 text-sm font-bold text-slate-900 lg:px-5">
+            <h3 className="employee-section-title flex flex-wrap items-baseline gap-x-2 border-b border-slate-200 px-4 py-3 text-sm font-bold text-slate-900 lg:px-5">
               <span className="text-xs font-semibold text-slate-600">Fonte</span> {label}
             </h3>
             <div aria-hidden="true" className={`hidden gap-x-4 border-b border-slate-200 bg-slate-50 px-5 py-2.5 text-xs font-semibold text-slate-600 lg:grid ${rowColumns}`}>
@@ -174,7 +174,7 @@ export default function NegotiationsTab() {
                         <Icon size={19} aria-hidden="true" />
                       </span>
                       <div className="min-w-0 break-words">
-                        <h4 className="font-bold text-slate-900">{item.proposalLabel}</h4>
+                        <h4 className="employee-item-title font-bold text-slate-900">{item.proposalLabel}</h4>
                         {item.vehiclePlate && <p className="mt-0.5 text-xs text-slate-600">Targa <span className="font-mono font-semibold text-slate-800">{item.vehiclePlate}</span></p>}
                         {item.coverageStartDate && <p className="mt-0.5 text-xs text-slate-600">Decorrenza <time dateTime={item.coverageStartDate}>{displayDate(item.coverageStartDate)}</time></p>}
                       </div>

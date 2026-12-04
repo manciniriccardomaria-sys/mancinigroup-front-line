@@ -146,7 +146,7 @@ export default function ProposalDialog({ category, onClose, referralsEnabled, on
             </span>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-600">{isDelivery ? 'Nuova consegna' : isMotorQuote ? 'Nuovo preventivo' : isCustomerActivity ? 'Nuova proposta' : 'Nuova attività'}</p>
-              <h2 id="proposal-dialog-title" className="text-xl font-bold text-slate-900">{category.label}</h2>
+              <h2 id="proposal-dialog-title" className="employee-dialog-title text-xl font-bold text-slate-900">{category.label}</h2>
             </div>
           </div>
           <button type="button" onClick={onClose} disabled={saving} aria-label="Chiudi scheda cliente" className="p-2 rounded-lg hover:bg-slate-100 disabled:opacity-40"><X size={20} /></button>
