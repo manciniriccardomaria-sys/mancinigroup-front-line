@@ -9,12 +9,12 @@ import { SOURCE_DIRECTORY } from './sourceDirectory';
 import { CUSTOMER_REGISTRY_COLLECTION } from './customerRegistryModel';
 import { PILOT_PROMOTION_CATEGORIES, PILOT_REPORT_CATEGORIES } from './pilotReportCatalog';
 import { hasReferralAccess, promotionReferralCommand, type ReferralIdentity } from './referralModel';
-import { planReferralTransaction, writeReferralPeople } from './referralPersistence';
+import { planReferralTransaction, referralDocument, writeReferralPeople } from './referralPersistence';
 import {
   customerMatchFromRecord, hasNegotiationsAccess, isCalendarDate, isCustomerActivityCategory, isProposalCategory, isValidFiscalCode, isValidVatNumber,
   MOTOR_PROPOSAL_CATEGORY_ID, NEGOTIATIONS_COLLECTION, NEGOTIATION_CUSTOMERS_COLLECTION, normalizeFiscalCode, normalizeVehiclePlate,
-  VITARIV_DELIVERIES_COLLECTION, validateCustomer,
-  type CustomerDetails, type CustomerMatch, type MotorQuoteDetails, type Negotiation, type NegotiationStatus,
+  VITARIV_DELIVERIES_COLLECTION, readNegotiationContacts, validateCustomer,
+  type CustomerDetails, type CustomerMatch, type MotorQuoteDetails, type Negotiation, type NegotiationContacts, type NegotiationStatus,
 } from './negotiationModel';
 
 function requireNegotiationsUser() {
@@ -31,15 +31,15 @@ export function createNegotiationId(): string {
 
 async function findCustomerRecord(uid: string, identifier: string) {
   const saved = await getDoc(doc(db, NEGOTIATION_CUSTOMERS_COLLECTION, `${uid}_${identifier}`));
-  if (saved.exists()) return saved.data();
+  if (saved.exists()) return { data: saved.data(), isSaved: true };
   const registry = await getDoc(doc(db, CUSTOMER_REGISTRY_COLLECTION, identifier));
-  return registry.data();
+  return registry.exists() ? { data: registry.data(), isSaved: false } : undefined;
 }
 
 export async function findNegotiationCompany(vatNumber: string) {
   const { user } = requireNegotiationsUser();
   if (!isValidVatNumber(vatNumber)) return null;
-  const record = await findCustomerRecord(user.uid, vatNumber);
+  const record = (await findCustomerRecord(user.uid, vatNumber))?.data;
   if (!record || record.identifierKind !== 'company') return null;
   if (record.hasConflicts === true) return {
     companyName: '',
@@ -49,13 +49,35 @@ export async function findNegotiationCompany(vatNumber: string) {
   return typeof companyName === 'string' && companyName.trim() ? { companyName: companyName.trim(), notice: '' } : null;
 }
 
-export async function findNegotiationCustomer(fiscalCode: string): Promise<CustomerMatch | null> {
-  const { user } = requireNegotiationsUser();
+export async function findNegotiationCustomer(fiscalCode: string, includeContacts = false): Promise<CustomerMatch | null> {
+  const { user, employee } = requireNegotiationsUser();
   const normalized = normalizeFiscalCode(fiscalCode);
   if (!isValidFiscalCode(normalized)) return null;
   const record = await findCustomerRecord(user.uid, normalized);
-  if (record) return customerMatchFromRecord(record);
+  if (!includeContacts || !hasReferralAccess(user.email)) {
+    return record ? customerMatchFromRecord(record.data) : findImportedCustomer(normalized);
+  }
+  if (record?.data.hasConflicts === true) return customerMatchFromRecord(record.data);
 
+  const authorizedRecord = record?.isSaved || (Array.isArray(record?.data.sourceCodes) &&
+    record.data.sourceCodes.some((source: string) => employee.sourceCodes.includes(source)));
+  const savedContacts = readNegotiationContacts(authorizedRecord ? record?.data : undefined);
+  if (record && savedContacts.phone && savedContacts.email) return { ...customerMatchFromRecord(record.data), ...savedContacts };
+
+  const referral = await getDoc(referralDocument(normalized)).then(snapshot => snapshot.data(), () => undefined);
+  const contacts = { ...readNegotiationContacts(referral), ...savedContacts };
+  const imported = record ? null : await findImportedCustomer(normalized).catch(reason => {
+    if (!referral) throw reason;
+    return null;
+  });
+  const match = record ? customerMatchFromRecord(record.data) : imported ?? (referral ? customerMatchFromRecord(referral) : null);
+  if (!match) return null;
+  if (contacts.phone && contacts.email) return { ...match, ...contacts };
+  const extracted = await findImportedContacts(normalized, employee.sourceCodes);
+  return { ...match, ...extracted, ...contacts };
+}
+
+async function findImportedCustomer(normalized: string): Promise<CustomerMatch | null> {
   const snapshots = await Promise.allSettled(['new_clients', 'call_tasks', 'expiration_records'].map(name =>
     getDocs(query(collection(db, name), where('fiscalCode', '==', normalized), limit(10)))
   ));
@@ -70,6 +92,28 @@ export async function findNegotiationCustomer(fiscalCode: string): Promise<Custo
     ...preferred,
     firstName: preferred.firstName || matches.find(match => match.firstName)?.firstName || '',
     lastName: preferred.lastName || matches.find(match => match.lastName)?.lastName || '',
+  };
+}
+
+async function findImportedContacts(fiscalCode: string, sourceCodes: readonly string[]): Promise<NegotiationContacts> {
+  if (!sourceCodes.length) return {};
+  const filters = [where('fiscalCode', '==', fiscalCode), where('sourceCode', 'in', sourceCodes)];
+  const results = await Promise.allSettled(['new_clients', 'expiration_records', 'call_tasks'].map(name =>
+    getDocs(query(collection(db, name), ...filters, limit(10)))
+  ));
+  const phones = new Map<string, string>();
+  const emails = new Map<string, string>();
+  for (const result of results) {
+    if (result.status !== 'fulfilled') continue;
+    for (const record of result.value.docs) {
+      const { phone, email } = readNegotiationContacts(record.data());
+      if (phone) phones.set(phone.replace(/[^\d+]/g, ''), phone);
+      if (email) emails.set(email.toLowerCase(), email);
+    }
+  }
+  return {
+    ...(phones.size === 1 && { phone: [...phones.values()][0] }),
+    ...(emails.size === 1 && { email: [...emails.values()][0] }),
   };
 }
 
@@ -123,6 +167,7 @@ export async function saveVitarivDelivery(input: CustomerActivityInput): Promise
 
 async function saveCustomerActivity(input: CustomerActivityInput, delivery: boolean, motorDetails: MotorQuoteDetails = {}): Promise<void> {
   const { user, employee } = requireNegotiationsUser();
+  const referralAccess = hasReferralAccess(user.email);
   const today = getItalyDate();
   const details = input.customer;
   const customer: CustomerDetails = details.identifierKind === 'company' ? {
@@ -134,6 +179,8 @@ async function saveCustomerActivity(input: CustomerActivityInput, delivery: bool
     firstName: details.firstName.trim(),
     lastName: details.lastName.trim(),
     birthDate: details.birthDate,
+    ...(referralAccess && details.phone !== undefined && { phone: details.phone.trim() }),
+    ...(referralAccess && details.email !== undefined && { email: details.email.trim() }),
   };
   const validation = validateCustomer(customer, today);
   if (validation) throw new Error(validation);
@@ -141,7 +188,7 @@ async function saveCustomerActivity(input: CustomerActivityInput, delivery: bool
   if (!employee.sourceCodes.includes(input.sourceCode) || !SOURCE_DIRECTORY.some(source => source.code === input.sourceCode && source.name === input.sourceName)) {
     throw new Error('Seleziona una fonte assegnata al tuo account.');
   }
-  if (input.referrer && !hasReferralAccess(user.email)) throw new Error('Accesso a Referral non autorizzato.');
+  if (input.referrer && !referralAccess) throw new Error('Accesso a Referral non autorizzato.');
   const referralCommand = input.referrer
     ? promotionReferralCommand(input.referrer, requirePersonalReferralCustomer(customer), input.categoryId)
     : undefined;
@@ -172,7 +219,9 @@ async function saveCustomerActivity(input: CustomerActivityInput, delivery: bool
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    transaction.set(customerRef, { ...customer, ownerUid: user.uid, updatedAt: serverTimestamp() });
+    transaction.set(customerRef, { ...customer, ownerUid: user.uid, updatedAt: serverTimestamp() }, {
+      merge: referralAccess && customer.identifierKind !== 'company',
+    });
     transaction.set(reportRef, {
       userId: user.uid,
       userName: employee.name,

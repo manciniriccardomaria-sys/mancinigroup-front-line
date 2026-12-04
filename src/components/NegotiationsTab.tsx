@@ -187,6 +187,8 @@ export default function NegotiationsTab() {
                         <>
                           <p className="mt-0.5 text-xs text-slate-600">CF <span className="font-mono">{item.fiscalCode}</span></p>
                           <p className="mt-0.5 text-xs text-slate-600">Data di nascita <time dateTime={item.birthDate}>{displayDate(item.birthDate)}</time></p>
+                          {item.phone && <p className="mt-0.5 text-xs text-slate-600">Telefono <a className="text-[#003781] underline" href={'tel:' + item.phone.replace(/[^\d+]/g, '')}>{item.phone}</a></p>}
+                          {item.email && <p className="mt-0.5 break-all text-xs text-slate-600">Email <a className="text-[#003781] underline" href={'mailto:' + encodeURIComponent(item.email)}>{item.email}</a></p>}
                         </>
                       )}
                     </div>

@@ -69,10 +69,12 @@ export function referralProductLabel(productId: string): string {
 }
 
 export function promotionReferralCommand(
-  referrer: ReferralIdentity, customer: Pick<ReferralIdentity, 'fiscalCode' | 'firstName' | 'lastName'>, categoryId: string,
+  referrer: ReferralIdentity,
+  customer: Pick<ReferralIdentity, 'fiscalCode' | 'firstName' | 'lastName'> & Partial<Pick<ReferralIdentity, 'phone' | 'email'>>,
+  categoryId: string,
 ): ReferralCommand {
   const productId = REFERRAL_PRODUCTS.find(product => product.id === categoryId)?.id ?? '';
-  return { referrer, referee: { ...customer, email: '', phone: '' }, tracking: { ...DEFAULT_REFERRAL_TRACKING, productId } };
+  return { referrer, referee: { ...customer, email: customer.email?.trim() ?? '', phone: customer.phone?.trim() ?? '' }, tracking: { ...DEFAULT_REFERRAL_TRACKING, productId } };
 }
 
 export function validateReferralTracking({ productId, contactStatus, outcome }: ReferralTracking): ReferralTracking {

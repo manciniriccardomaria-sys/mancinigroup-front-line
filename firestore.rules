@@ -91,8 +91,18 @@ service cloud.firestore {
         data.sourceCode in profile.sourceCodes && data.sourceName == profile.sourceName;
     }
 
+    function hasValidNegotiationContacts(data) {
+      return !data.keys().hasAny(['phone', 'email']) ||
+        (hasReferralAccess() &&
+          (!('phone' in data) || (data.phone is string && data.phone.size() <= 40 &&
+            (data.phone == '' || (data.phone.matches('^[+0-9(). /-]+$') && data.phone.matches('.*[0-9].*'))))) &&
+          (!('email' in data) || (data.email is string && data.email.size() <= 150 &&
+            (data.email == '' || data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')))));
+    }
+
     function isValidPersonalCustomer(data) {
       return !data.keys().hasAny(['identifierKind', 'vatNumber', 'companyName']) &&
+        hasValidNegotiationContacts(data) &&
         data.fiscalCode is string && data.fiscalCode.matches('^[A-Z]{6}[0-9LMNPQRSTUV]{2}[ABCDEHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$') &&
         data.firstName is string && data.firstName.size() > 0 && data.firstName.size() < 100 &&
         data.lastName is string && data.lastName.size() > 0 && data.lastName.size() < 100 &&
@@ -101,7 +111,7 @@ service cloud.firestore {
 
     function isValidCompanyCustomer(data) {
       return data.get('identifierKind', '') == 'company' &&
-        !data.keys().hasAny(['fiscalCode', 'firstName', 'lastName', 'birthDate']) &&
+        !data.keys().hasAny(['fiscalCode', 'firstName', 'lastName', 'birthDate', 'phone', 'email']) &&
         data.vatNumber is string && data.vatNumber.matches('^\\d{11}$') &&
         data.companyName is string && data.companyName.size() < 250 && data.companyName.matches('(?s).*\\S.*');
     }
@@ -123,7 +133,7 @@ service cloud.firestore {
 
     function isValidNegotiation(data) {
       return data.keys().hasOnly([
-          'ownerUid', 'ownerName', 'fiscalCode', 'firstName', 'lastName', 'birthDate',
+          'ownerUid', 'ownerName', 'fiscalCode', 'firstName', 'lastName', 'birthDate', 'phone', 'email',
           'identifierKind', 'vatNumber', 'companyName',
           'sourceCode', 'sourceName', 'categoryId', 'proposalLabel', 'proposalDate',
           'status', 'createdAt', 'updatedAt', 'vehiclePlate', 'coverageStartDate', 'referrerCode'
@@ -533,7 +543,7 @@ service cloud.firestore {
       allow get: if ownsNegotiationId(customerId);
       allow create, update: if ownsNegotiationId(customerId) &&
         request.resource.data.keys().hasOnly([
-          'ownerUid', 'fiscalCode', 'firstName', 'lastName', 'birthDate', 'identifierKind', 'vatNumber', 'companyName', 'updatedAt'
+          'ownerUid', 'fiscalCode', 'firstName', 'lastName', 'birthDate', 'phone', 'email', 'identifierKind', 'vatNumber', 'companyName', 'updatedAt'
         ]) &&
         isValidNegotiationCustomer(request.resource.data) &&
         customerId == request.auth.uid + '_' + request.resource.data.get('vatNumber', request.resource.data.get('fiscalCode', ''));
@@ -554,7 +564,7 @@ service cloud.firestore {
       allow list: if hasNegotiationsAccess() && resource.data.ownerUid == request.auth.uid;
       allow create: if ownsNegotiationId(deliveryId) &&
         request.resource.data.keys().hasOnly([
-          'ownerUid', 'ownerName', 'fiscalCode', 'firstName', 'lastName', 'birthDate',
+          'ownerUid', 'ownerName', 'fiscalCode', 'firstName', 'lastName', 'birthDate', 'phone', 'email',
           'sourceCode', 'sourceName', 'categoryId', 'activityLabel', 'activityDate',
           'createdAt', 'updatedAt', 'referrerCode'
         ]) && isValidNegotiationCustomer(request.resource.data) &&

@@ -97,7 +97,9 @@ const firestoreMock = {
         globalThis.negotiationReads.push(q);
         if (globalThis.negotiationReadFailures?.includes(q.name)) throw new Error('archive unavailable');
         const fiscalCode = q.filters.find(([field, operator]) => field === 'fiscalCode' && operator === '==')?.[2];
-        const records = (globalThis.importedCustomers[q.name] || []).filter(record => record.fiscalCode === fiscalCode);
+        const sourceCodes = q.filters.find(([field, operator]) => field === 'sourceCode' && operator === 'in')?.[2];
+        const records = (globalThis.importedCustomers[q.name] || []).filter(record =>
+          record.fiscalCode === fiscalCode && (!sourceCodes || sourceCodes.includes(record.sourceCode)));
         return { docs: records.map(data => ({ data: () => data })) };
       };
       export const onSnapshot = () => () => {};
@@ -125,6 +127,55 @@ function reset() {
   globalThis.denyRegistryLookup = false;
 }
 const proposal = () => ({ id: 'riccardo_deal-1', customer, categoryId: 'smeg', proposalLabel: 'SMEG', proposalDate: getItalyDate(), sourceCode: '098', sourceName: 'MANCINI RICCARDO MARIA' });
+
+test('contacts are optional and saved values are available for the next proposal by CF', async () => {
+  reset();
+  await service.saveNegotiation(proposal());
+  assert.equal((await service.findNegotiationCustomer(customer.fiscalCode, true)).phone, undefined);
+  const phone = '+39 000 123 0000';
+  const email = 'client@example.test';
+  await service.saveNegotiation({ ...proposal(), id: 'riccardo_deal-2', customer: { ...customer, phone: ' ' + phone, email: email + ' ' } });
+  const stored = globalThis.negotiationStore['negotiation_test_deals/riccardo_deal-2'];
+  assert.equal(stored.phone, phone);
+  assert.equal(stored.email, email);
+
+  await service.saveNegotiation({ ...proposal(), id: 'riccardo_deal-3' });
+  const match = await service.findNegotiationCustomer(customer.fiscalCode, true);
+  assert.equal(match.phone, phone);
+  assert.equal(match.email, email);
+});
+
+test('the CF lookup uses scoped imported phones and Referral email without using a source owner email', async () => {
+  reset();
+  const code = customer.fiscalCode;
+  globalThis.negotiationStore['customer_registry/' + code] = { ...customer, sourceCodes: ['005'], email: 'out-of-source@example.test' };
+  globalThis.negotiationStore['referral_people/' + code] = { ...customer, email: 'client@example.test' };
+  globalThis.importedCustomers.new_clients = [
+    { ...customer, sourceCode: '005', phone: '+39 000 000 0005' },
+    { ...customer, sourceCode: '098', phone: '+39 000 000 0098', sourceOwnerEmail: 'owner@example.test' },
+  ];
+  const match = await service.findNegotiationCustomer(code, true);
+  assert.equal(match.phone, '+39 000 000 0098');
+  assert.equal(match.email, 'client@example.test');
+  assert.equal((await service.findNegotiationCustomer(code)).phone, undefined);
+
+  delete globalThis.negotiationStore['referral_people/' + code];
+  assert.equal((await service.findNegotiationCustomer(code, true)).email, undefined);
+  globalThis.negotiationUser = { uid: 'marina', email: marinaEmail };
+  assert.equal((await service.findNegotiationCustomer(code, true)).phone, undefined);
+});
+
+test('conflicting imported phones and invalid saved contact strings require manual input', async () => {
+  reset();
+  const code = customer.fiscalCode;
+  globalThis.negotiationStore['customer_registry/' + code] = customer;
+  globalThis.importedCustomers.new_clients = [{ ...customer, sourceCode: '098', phone: '0000098010' }];
+  globalThis.importedCustomers.expiration_records = [{ ...customer, sourceCode: '098', phone: '0000098011' }];
+  assert.equal((await service.findNegotiationCustomer(code, true)).phone, undefined);
+  await assert.rejects(service.saveNegotiation({ ...proposal(), customer: { ...customer, phone: 'telefono' } }), /telefono/);
+  await assert.rejects(service.saveNegotiation({ ...proposal(), customer: { ...customer, email: 'senza-arroba' } }), /email/);
+  assert.equal(globalThis.negotiationStore['negotiation_test_deals/riccardo_deal-1'], undefined);
+});
 
 const referralModel = await loadModule('src/referralModel.ts');
 function referralSample(day, firstName) {

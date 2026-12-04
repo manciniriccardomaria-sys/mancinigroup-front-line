@@ -26,7 +26,8 @@ export function isCustomerActivityCategory(categoryId: string): boolean {
 }
 
 export type NegotiationStatus = 'open' | 'ko' | 'ok';
-export type PersonalCustomer = {
+export type NegotiationContacts = { phone?: string; email?: string };
+export type PersonalCustomer = NegotiationContacts & {
   identifierKind?: 'person';
   fiscalCode: string;
   firstName: string;
@@ -83,6 +84,29 @@ export function isCalendarDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && isValid(parseISO(value));
 }
 
+function isValidPhone(value: string): boolean {
+  return value.length <= 40 && /^[+\d(). /-]+$/.test(value) && /\d/.test(value);
+}
+
+function isValidEmail(value: string): boolean {
+  return value.length <= 150 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+export function readNegotiationContacts(record: Record<string, unknown> | undefined): NegotiationContacts {
+  const phone = typeof record?.phone === 'string' ? record.phone.trim() : '';
+  const email = typeof record?.email === 'string' ? record.email.trim() : '';
+  return {
+    ...(isValidPhone(phone) && { phone }),
+    ...(isValidEmail(email) && { email }),
+  };
+}
+
+export function validateNegotiationContacts({ phone, email }: NegotiationContacts): string {
+  if (phone?.trim() && !isValidPhone(phone.trim())) return 'Controlla il numero di telefono.';
+  if (email?.trim() && !isValidEmail(email.trim())) return 'Controlla l’indirizzo email.';
+  return '';
+}
+
 export function validateCustomer(customer: CustomerDetails, today: string): string {
   if (customer.identifierKind === 'company') {
     if (!isValidVatNumber(customer.vatNumber)) return 'Inserisci una partita IVA di 11 cifre.';
@@ -93,7 +117,7 @@ export function validateCustomer(customer: CustomerDetails, today: string): stri
   if (!customer.firstName.trim() || !customer.lastName.trim()) return 'Inserisci nome e cognome del cliente.';
   if (customer.firstName.trim().length > 99 || customer.lastName.trim().length > 99) return 'Nome e cognome devono contenere meno di 100 caratteri.';
   if (!isCalendarDate(customer.birthDate) || customer.birthDate > today) return 'Inserisci una data di nascita valida, non futura.';
-  return '';
+  return validateNegotiationContacts(customer);
 }
 
 export function daysSinceProposal(proposalDate: string, today: string): number {

@@ -11,6 +11,7 @@ import { createNegotiationId, findNegotiationCompany, findNegotiationCustomer, g
 import type { ReferralIdentity } from '../referralModel';
 import { referralStore } from '../referrals';
 import { EMPTY_REFERRAL_IDENTITY, ReferralIdentityFields } from './ReferralDialog';
+import NegotiationContactFields from './NegotiationContactFields';
 import './referral.css';
 
 const EMPTY_PERSON: PersonalCustomer = { fiscalCode: '', firstName: '', lastName: '', birthDate: '' };
@@ -36,6 +37,7 @@ export default function ProposalDialog({ category, onClose, referralsEnabled, on
   const [fromReferral, setFromReferral] = useState(false);
   const [referrer, setReferrer] = useState<ReferralIdentity>(EMPTY_REFERRAL_IDENTITY);
   const canLinkReferral = referralsEnabled && !isCompany;
+  const canRecordContacts = referralsEnabled && isCustomerActivity && !isCompany;
   const requiresCustomer = isCustomerActivity || (canLinkReferral && fromReferral);
   const identifier = isCompany ? customer.vatNumber : customer.fiscalCode;
   const identifierLabel = isCompany ? 'Partita IVA' : 'Codice fiscale';
@@ -64,7 +66,7 @@ export default function ProposalDialog({ category, onClose, referralsEnabled, on
     setLookupNote('');
     const timer = window.setTimeout(async () => {
       try {
-        const match = await (isCompany ? findNegotiationCompany(identifier) : findNegotiationCustomer(identifier));
+        const match = await (isCompany ? findNegotiationCompany(identifier) : findNegotiationCustomer(identifier, canRecordContacts));
         if (cancelled) return;
         if (match) {
           setLookupStatus('found');
@@ -72,7 +74,10 @@ export default function ProposalDialog({ category, onClose, referralsEnabled, on
             setCustomer({ identifierKind: 'company', vatNumber: identifier, companyName: match.companyName });
             setLookupNote(match.notice || 'Azienda trovata. Puoi correggere il nome prima di salvare.');
           } else {
-            setCustomer({ fiscalCode: identifier, firstName: match.firstName, lastName: match.lastName, birthDate: match.birthDate });
+            setCustomer({
+              fiscalCode: identifier, firstName: match.firstName, lastName: match.lastName, birthDate: match.birthDate,
+              ...(canRecordContacts && { phone: match.phone, email: match.email }),
+            });
             setLookupNote(match.notice || (match.needsNameReview
               ? `Cliente trovato: ${match.originalName}. Verifica la separazione di nome e cognome${!isCustomerActivity || match.birthDate ? '.' : ' e completa la data di nascita.'}`
               : `Anagrafica trovata e compilata. ${!isCustomerActivity || match.birthDate ? 'Puoi correggere i dati prima di salvare.' : 'Completa la data di nascita mancante.'}`));
@@ -88,7 +93,7 @@ export default function ProposalDialog({ category, onClose, referralsEnabled, on
       }
     }, 350);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [identifier, isCompany, isCustomerActivity, lookupAttempt, requiresCustomer]);
+  }, [canRecordContacts, identifier, isCompany, isCustomerActivity, lookupAttempt, requiresCustomer]);
 
   const changeIdentifier = (value: string, company: boolean) => {
     const normalized = company ? value.replace(/\s+/g, '') : normalizeFiscalCode(value);
@@ -208,6 +213,8 @@ export default function ProposalDialog({ category, onClose, referralsEnabled, on
               {isCustomerActivity && <label className="block text-sm font-semibold text-slate-700">Data di nascita
                 <input required type="date" max={getItalyDate()} disabled={lookupStatus === 'searching'} value={customer.birthDate} onChange={event => setCustomer({ ...customer, birthDate: event.target.value })} className={`${inputClass} mt-1`} />
               </label>}
+              {canRecordContacts && <NegotiationContactFields value={customer} disabled={lookupStatus === 'searching'} inputClass={inputClass}
+                onChange={change => setCustomer(previous => previous.identifierKind === 'company' ? previous : { ...previous, ...change })} />}
             </>}
           </fieldset>}
           {error && <p role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">{error}</p>}
