@@ -40,6 +40,7 @@ const reportAreaById = new Map(PILOT_REPORT_SECTIONS.flatMap(section =>
 
 export default function AdminDashboard() {
   const [tab, setTab] = useState<Tab>('analisi');
+  const [reportView, setReportView] = useState<'winback' | 'catalog'>('winback');
   const [timeRange, setTimeRange] = useState<TimeRange>('day');
   const [startDate, setStartDate] = useState(getItalyDate);
   const [endDate, setEndDate] = useState(getItalyDate);
@@ -211,10 +212,20 @@ export default function AdminDashboard() {
               </>}
           </div>
         )}
-        {tab === 'rendicontazione' && <AdminReportCatalog />}
+        {tab === 'rendicontazione' && (
+          <div className="admin-stack">
+            <nav className="admin-tabbar" aria-label="Sezioni della rendicontazione">
+              <button type="button" aria-current={reportView === 'winback' ? 'true' : undefined}
+                onClick={() => setReportView('winback')}>Clienti recuperati dal Winback</button>
+              <button type="button" aria-current={reportView === 'catalog' ? 'true' : undefined}
+                onClick={() => setReportView('catalog')}>Voci della rendicontazione</button>
+            </nav>
+            {reportView === 'winback' ? <AdminCallCenter showList acquisitions="winback" /> : <AdminReportCatalog />}
+          </div>
+        )}
         {tab === 'obiettivi' && <AdminDailyObjectives employees={employees ?? []} />}
         {(tab === 'chiamate' || tab === 'elenco-chiamate') && <AdminCallCenter showList={tab === 'elenco-chiamate'} onOpenList={() => openPage('elenco-chiamate')} />}
-        {tab === 'clienti-acquisiti' && <AdminCallCenter showList acquisitionsOnly />}
+        {tab === 'clienti-acquisiti' && <AdminCallCenter showList acquisitions="all" />}
         {tab === 'importazioni' && <AdminImportPanel />}
       </main>
     </div>

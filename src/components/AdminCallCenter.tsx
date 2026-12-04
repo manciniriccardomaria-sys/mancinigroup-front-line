@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { collection, onSnapshot, or, query, where } from 'firebase/firestore';
 import {
   CalendarClock,
@@ -39,6 +39,7 @@ import {
   isTaskAcquired,
   saveCallAcquisition,
 } from '../callAcquisitions';
+import { AdminWinbackReport } from './AdminReporting';
 import CallCategoryFilter, {
   CallCategorySelection,
   CampaignFilterOption,
@@ -82,11 +83,13 @@ type CampaignPerformance = {
   sources: CampaignSourcePerformance[];
 };
 
-export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly = false }: {
+export default function AdminCallCenter({ showList, onOpenList, acquisitions }: {
   showList: boolean;
   onOpenList?: () => void;
-  acquisitionsOnly?: boolean;
+  acquisitions?: 'all' | 'winback';
 }) {
+  const acquisitionsOnly = Boolean(acquisitions);
+  const winbackReport = acquisitions === 'winback';
   const [tasks, setTasks] = useState<CallTask[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loadedQuery, setLoadedQuery] = useState('');
@@ -106,6 +109,7 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
   const [workEndDate, setWorkEndDate] = useState('');
   const [expandedCampaignIds, setExpandedCampaignIds] = useState<string[]>([]);
   const [page, setPage] = useState(1);
+  const winbackListHeading = useRef<HTMLHeadingElement>(null);
   const today = getItalyDate();
   const nextSevenDays = format(addDays(parseISO(today), 7), 'yyyy-MM-dd');
   const workPeriodRange = useMemo(() => getWorkPeriodRange(
@@ -150,22 +154,27 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
       setTasks(snapshot.docs.map(item => ({
         ...item.data(),
         id: item.id,
-      } as CallTask)));
+      } as CallTask)).filter(task => !winbackReport || task.category === 'winback'));
       setLoadedQuery(taskQueryKey);
       setLoadError('');
     }, error => {
       console.error('Error loading call tasks:', error);
       setLoadedQuery(taskQueryKey);
-      setLoadError('Non è stato possibile caricare le chiamate.');
+      setLoadError(winbackReport
+        ? 'Non è stato possibile caricare i clienti recuperati dal Winback.'
+        : 'Non è stato possibile caricare le chiamate.');
     });
-  }, [taskQueryKey]);
+  }, [taskQueryKey, winbackReport]);
 
-  useEffect(() => onSnapshot(collection(db, 'campaigns'), snapshot => {
-    setCampaigns(snapshot.docs.map(item => ({
-      id: item.id,
-      ...item.data(),
-    } as Campaign)));
-  }), []);
+  useEffect(() => {
+    if (winbackReport) return;
+    return onSnapshot(collection(db, 'campaigns'), snapshot => {
+      setCampaigns(snapshot.docs.map(item => ({
+        id: item.id,
+        ...item.data(),
+      } as Campaign)));
+    });
+  }, [winbackReport]);
 
   const activeCampaigns = useMemo(
     () => campaigns.filter(campaign => campaign.active),
@@ -501,12 +510,15 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
       .map(row => row.map(value => escapeCSVCell(value)).join(';'))
       .join('\r\n');
 
-    const reportName = operationalView === 'acquired' ? 'clienti_acquisiti' : 'monitoraggio_chiamate';
+    const reportName = winbackReport ? 'clienti_recuperati_winback'
+      : operationalView === 'acquired' ? 'clienti_acquisiti' : 'monitoraggio_chiamate';
     downloadCSV(csv, `mancinigroup_${reportName}_${today}.csv`);
   };
 
   if (loadedQuery !== taskQueryKey) {
-    return <p role="status" className="admin-panel admin-empty">Caricamento chiamate…</p>;
+    return <p role="status" className="admin-panel admin-empty">
+      {winbackReport ? 'Caricamento clienti recuperati dal Winback…' : 'Caricamento chiamate…'}
+    </p>;
   }
   if (loadError) return <p role="alert" className="admin-panel admin-empty text-red-700">{loadError}</p>;
 
@@ -578,9 +590,21 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
   const dateFilterLabel = operationalView === 'acquired' ? 'Data acquisizione' : 'Data chiamata';
   return (
     <div className="admin-stack">
+      {winbackReport && <AdminWinbackReport
+        acquisitionDates={tasks.filter(isTaskAcquired).map(getTaskAcquisitionDate)}
+        today={today}
+        startDate={startDate}
+        endDate={endDate}
+        onSelectMonth={(start, end) => {
+          resetFilters();
+          setStartDate(start);
+          setEndDate(end);
+          window.requestAnimationFrame(() => winbackListHeading.current?.focus());
+        }}
+      />}
       <section className="admin-panel">
         <div className="admin-toolbar">
-          {acquisitionsOnly ? (
+          {!winbackReport && (acquisitionsOnly ? (
             <div className="flex flex-wrap gap-2" role="group" aria-label="Vista clienti acquisiti">
               {ACQUISITION_VIEWS.map(view => (
                 <button key={view} type="button" aria-pressed={operationalView === view}
@@ -601,7 +625,7 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
                 {OPERATIONAL_VIEWS.map(view => <option key={view} value={view}>{getOperationalViewLabel(view)}</option>)}
               </Select>
             </label>
-          )}
+          ))}
           {operationalView === 'worked' && workPeriodControl}
           <label className="flex-1 min-w-[min(100%,17rem)]"><span>{acquisitionsOnly ? 'Cerca cliente' : 'Cerca chiamate'}</span>
             <div className="relative">
@@ -621,7 +645,7 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
                 {CALL_STATUSES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
               </Select>
             </label>
-            <div><p className="admin-filter-label">Categoria</p><CallCategoryFilter selected={selectedCategories} onChange={setSelectedCategories} campaigns={campaignOptions} /></div>
+            {!winbackReport && <div><p className="admin-filter-label">Categoria</p><CallCategoryFilter selected={selectedCategories} onChange={setSelectedCategories} campaigns={campaignOptions} /></div>}
             <label><span className="admin-filter-label">Fonte</span>
               <Select value={source} onChange={setSource}>
                 <option value="all">Tutte le fonti</option>
@@ -645,13 +669,20 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
           {acquisitionFeedback.message}
         </p>
       )}
-      <section className="admin-panel overflow-hidden">
+      <section id={winbackReport ? 'admin-winback-clients' : undefined} className="admin-panel overflow-hidden">
         <div className="admin-panel-head flex flex-wrap items-center justify-between gap-3">
-          <h2 aria-live="polite">{filteredTasks.length.toLocaleString('it-IT')}{' '}
-            {operationalView === 'acquired'
-              ? (filteredTasks.length === 1 ? 'acquisizione' : 'acquisizioni')
-              : (filteredTasks.length === 1 ? 'chiamata' : 'chiamate')}
-          </h2>
+          <div>
+            <h2 ref={winbackReport ? winbackListHeading : undefined} tabIndex={winbackReport ? -1 : undefined} aria-live="polite">
+              {filteredTasks.length.toLocaleString('it-IT')}{' '}
+              {operationalView === 'acquired'
+                ? (filteredTasks.length === 1 ? 'acquisizione' : 'acquisizioni')
+                : (filteredTasks.length === 1 ? 'chiamata' : 'chiamate')}
+            </h2>
+            {winbackReport && (startDate || endDate) && <p>
+              {startDate && endDate ? `${formatDate(startDate)} – ${formatDate(endDate)}`
+                : startDate ? `Dal ${formatDate(startDate)}` : `Fino al ${formatDate(endDate)}`}
+            </p>}
+          </div>
           <button type="button" onClick={exportCalls} disabled={!filteredTasks.length} className="admin-button"><Download size={16} /> Esporta CSV</button>
         </div>
         {startDate && endDate && startDate > endDate && <p role="alert" className="admin-empty text-red-700">La data finale deve essere uguale o successiva a quella iniziale.</p>}
@@ -661,7 +692,7 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
             <tbody>
               {visibleTasks.map(task => {
                 const acquired = isTaskAcquired(task);
-                const canRegister = canRegisterAcquisition(task);
+                const canRegister = !winbackReport && canRegisterAcquisition(task);
                 const acquisitionDate = getTaskAcquisitionDate(task);
                 return (
                   <tr key={task.id} className="hover:bg-slate-50">
@@ -679,7 +710,7 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
                         onClick={() => void updateAcquisition(task, true)}>
                         {savingTaskId === task.id ? 'Salvataggio…' : 'Segna acquisito'}
                       </button>}
-                      {task.acquisition?.recordedAt && <button type="button" className="admin-link whitespace-nowrap"
+                      {!winbackReport && task.acquisition?.recordedAt && <button type="button" className="admin-link whitespace-nowrap"
                         disabled={Boolean(savingTaskId)} aria-label={`Rimuovi la registrazione di ${task.clientName}`}
                         onClick={() => void updateAcquisition(task, false)}>
                         {savingTaskId === task.id ? 'Salvataggio…' : 'Rimuovi registrazione'}
@@ -736,7 +767,8 @@ export default function AdminCallCenter({ showList, onOpenList, acquisitionsOnly
 
         {filteredTasks.length === 0 && (
           <p className="admin-empty">
-            {operationalView === 'acquired' ? 'Nessuna acquisizione da mostrare.'
+            {winbackReport ? 'Nessun cliente recuperato dal Winback da mostrare.'
+              : operationalView === 'acquired' ? 'Nessuna acquisizione da mostrare.'
               : operationalView === 'toRegister' ? 'Nessuna chiamata effettuata da mostrare.'
               : 'Nessuna chiamata corrisponde ai filtri.'}
           </p>

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns';
+import { addDays, differenceInCalendarDays, eachMonthOfInterval, endOfMonth, format, isValid, parseISO } from 'date-fns';
+import { it } from 'date-fns/locale';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ChevronDown } from 'lucide-react';
 import { getReportCategoryValue, type DailyReport } from '../constants';
@@ -94,6 +95,81 @@ export function AdminActivityBreakdown({ totals, categories }: {
   </section>;
 }
 
+export function AdminWinbackReport({ acquisitionDates, today, startDate, endDate, onSelectMonth }: {
+  acquisitionDates: string[];
+  today: string;
+  startDate: string;
+  endDate: string;
+  onSelectMonth: (start: string, end: string) => void;
+}) {
+  const { months, undated } = useMemo(() => {
+    const counts = new Map<string, number>();
+    let undated = 0;
+    for (const date of acquisitionDates) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isValid(parseISO(date))) {
+        undated++;
+        continue;
+      }
+      const month = date.slice(0, 7);
+      counts.set(month, (counts.get(month) ?? 0) + 1);
+    }
+
+    const trackedMonths = [...new Set([today.slice(0, 7), ...counts.keys()])].sort();
+    const start = parseISO(trackedMonths[0]);
+    const end = parseISO(trackedMonths[trackedMonths.length - 1]);
+    const months = eachMonthOfInterval({ start, end }).map(date => ({
+      start: format(date, 'yyyy-MM-dd'),
+      end: format(endOfMonth(date), 'yyyy-MM-dd'),
+      date: format(date, 'MMM yy', { locale: it }),
+      label: format(date, 'MMMM yyyy', { locale: it }),
+      count: counts.get(format(date, 'yyyy-MM')) ?? 0,
+    }));
+    return { months, undated };
+  }, [acquisitionDates, today]);
+
+  return (
+    <section className="admin-panel" aria-labelledby="admin-winback-monthly">
+      <div className="admin-panel-head flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="admin-winback-monthly">Andamento mensile Winback</h2>
+          <p>Seleziona un mese per consultare i clienti recuperati nel periodo.</p>
+        </div>
+        <div className="admin-panel-total"><strong>{number.format(acquisitionDates.length)}</strong><span>Totale storico</span></div>
+      </div>
+      {months.length > 1 && <div className="px-4 pt-4"><AdminActivityTrend trend={months} name="Acquisizioni Winback" /></div>}
+      <div className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-3 xl:grid-cols-6" role="group" aria-label="Acquisizioni per mese">
+        {months.map(month => {
+          const selected = startDate === month.start && endDate === month.end;
+          return <button key={month.start} type="button" className={`${selected ? 'admin-primary' : 'admin-button'} justify-between text-left`}
+            aria-pressed={selected} aria-controls="admin-winback-clients" onClick={() => onSelectMonth(month.start, month.end)}>
+            <span>{month.label}</span><strong className="tabular-nums">{number.format(month.count)}</strong>
+          </button>;
+        })}
+      </div>
+      {undated > 0 && <p className="admin-empty">Acquisizioni senza data incluse nel totale storico <strong>{number.format(undated)}</strong></p>}
+    </section>
+  );
+}
+
+function AdminActivityTrend({ trend, name }: {
+  trend: { date: string; label: string; count: number }[];
+  name: string;
+}) {
+  return (
+    <div className="h-56">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={trend}>
+          <CartesianGrid vertical={false} stroke="#e2e8f0" />
+          <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fontSize: 12 }} minTickGap={24} />
+          <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={42} tick={{ fontSize: 12 }} />
+          <Tooltip labelFormatter={(_, points) => points[0]?.payload?.label ?? ''} />
+          <Area type="linear" dataKey="count" name={name} stroke="#003781" fill="#deebfa" strokeWidth={2} />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 type Employee = { uid: string; name: string; total: number };
 
 export function AdminEmployeeDetail({ employee, employees, onEmployeeChange, reports, categories, period }: {
@@ -160,17 +236,7 @@ export function AdminEmployeeDetail({ employee, employees, onEmployeeChange, rep
       {!employee.total ? <p className="admin-empty">Nessuna attività registrata nel periodo.</p>
         : trend.length < 2 ? <p className="admin-empty">Attività nella data selezionata <strong>{number.format(trend[0]?.count ?? 0)}</strong>. Seleziona più giorni per vedere il trend.</p>
         : <div className="p-4">
-          <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trend}>
-                <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fontSize: 12 }} minTickGap={24} />
-                <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={42} tick={{ fontSize: 12 }} />
-                <Tooltip labelFormatter={(_, points) => points[0]?.payload?.label ?? ''} />
-                <Area type="linear" dataKey="count" name="Attività" stroke="#003781" fill="#deebfa" strokeWidth={2} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          <AdminActivityTrend trend={trend} name="Attività" />
           <details><summary className="admin-link">Dati del grafico</summary>
             <dl className="admin-area-detail">{trend.map((point, index) => <div key={index}><dt>{point.label}</dt><dd>{number.format(point.count)}</dd></div>)}</dl>
           </details>
