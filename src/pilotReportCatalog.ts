@@ -79,6 +79,10 @@ export const PILOT_REPORT_SECTIONS = [
   },
 ];
 
+export const PILOT_PROMOTION_CATEGORIES = PILOT_REPORT_SECTIONS
+  .filter(section => section.id === 'promotion')
+  .flatMap(section => section.categories.flatMap(category => category.proposalOptions ?? [category]));
+
 // Keep the original product IDs for saved activities, objectives and history.
 export const PILOT_REPORT_CATEGORIES = PILOT_REPORT_SECTIONS.flatMap(section =>
   section.categories.flatMap((category: PilotReportCategory) => category.proposalOptions ?? [category])

@@ -70,6 +70,17 @@ service cloud.firestore {
       return isAuthenticated() && negotiationProfile() != null;
     }
 
+    function hasReferralAccess() {
+      return isAuthenticated() && request.auth.token.get('email', '') == 'manciniriccardo9@gmail.com';
+    }
+
+    function hasValidActivityReferral(data) {
+      return !('referrerCode' in data) ||
+        (hasReferralAccess() && data.referrerCode is string && data.referrerCode.matches('^[A-Z0-9]{16}$') &&
+          data.fiscalCode is string && data.fiscalCode.matches('^[A-Z0-9]{16}$') &&
+          getAfter(/databases/$(database)/documents/referral_people/$(data.fiscalCode)).data.referrerCode == data.referrerCode);
+    }
+
     function ownsNegotiationId(documentId) {
       return hasNegotiationsAccess() && documentId.matches(request.auth.uid + '_.*');
     }
@@ -115,9 +126,9 @@ service cloud.firestore {
           'ownerUid', 'ownerName', 'fiscalCode', 'firstName', 'lastName', 'birthDate',
           'identifierKind', 'vatNumber', 'companyName',
           'sourceCode', 'sourceName', 'categoryId', 'proposalLabel', 'proposalDate',
-          'status', 'createdAt', 'updatedAt', 'vehiclePlate', 'coverageStartDate'
+          'status', 'createdAt', 'updatedAt', 'vehiclePlate', 'coverageStartDate', 'referrerCode'
         ]) && isValidNegotiationCustomer(data) &&
-        isValidNegotiationSource(data) &&
+        isValidNegotiationSource(data) && hasValidActivityReferral(data) &&
         data.categoryId in [
           'prevMotorSe', 'prevRetailSe', 'prevUltraSalute', 'prevUltraCasa', 'prevUltraImpresa',
           'smeg', 'longevityCare', 'scegliAllianzGen26', 'contattiFondoPensione',
@@ -545,12 +556,24 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly([
           'ownerUid', 'ownerName', 'fiscalCode', 'firstName', 'lastName', 'birthDate',
           'sourceCode', 'sourceName', 'categoryId', 'activityLabel', 'activityDate',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'referrerCode'
         ]) && isValidNegotiationCustomer(request.resource.data) &&
         isValidNegotiationSource(request.resource.data) &&
+        hasValidActivityReferral(request.resource.data) &&
         request.resource.data.categoryId == 'vitarivConsegna' &&
         request.resource.data.activityLabel is string && request.resource.data.activityLabel.size() > 0 && request.resource.data.activityLabel.size() < 150 &&
         request.resource.data.activityDate is string && request.resource.data.activityDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        request.resource.data.createdAt == request.time;
+    }
+
+    match /promotion_referral_counts/{entryId} {
+      allow get: if hasReferralAccess() && ownsNegotiationId(entryId);
+      allow create: if hasReferralAccess() && ownsNegotiationId(entryId) &&
+        request.resource.data.keys().hasOnly(['ownerUid', 'categoryId', 'activityDate', 'fiscalCode', 'referrerCode', 'createdAt']) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.categoryId in ['scegliAllianzConsegna', 'recensioni'] &&
+        request.resource.data.activityDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        request.resource.data.referrerCode is string && hasValidActivityReferral(request.resource.data) &&
         request.resource.data.createdAt == request.time;
     }
 
@@ -644,6 +667,55 @@ service cloud.firestore {
       allow get: if isAdmin();
       allow create, update: if isAdmin() && summaryId == 'current' &&
         request.resource.data.importedBy == request.auth.token.email && request.resource.data.importedAt == request.time;
+    }
+
+    match /referral_people/{fiscalCode} {
+      function isPersonCode(code) {
+        return code is string && code.matches('^[A-Z]{6}[0-9LMNPQRSTUV]{2}[ABCDEHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$');
+      }
+
+      function isValidReferralTracking(tracking) {
+        return tracking is map && tracking.keys().hasOnly(['productId', 'contactStatus', 'outcome']) &&
+          tracking.productId is string && tracking.productId.matches('^[a-zA-Z0-9]{0,64}$') &&
+          tracking.contactStatus in ['da_contattare', 'contattato'] &&
+          tracking.outcome in ['open', 'ok', 'ko'] &&
+          (tracking.contactStatus == 'contattato' || tracking.outcome == 'open');
+      }
+
+      function isValidManualProducts(data) {
+        return !('manualProductIds' in data) ||
+          (data.isReferrer && data.manualProductIds is list && data.manualProductIds.size() <= 17 &&
+            data.manualProductIds.hasOnly([
+              'prevMotorSe', 'prevUltraSalute', 'smeg', 'prevUltraCasa', 'prevUltraImpresa',
+              'longevityCare', 'contattiProtection', 'contattiFondoPensione', 'contattiEnergia',
+              'contattiNoleggio', 'vitarivConsegna', 'scegliAllianzConsegna', 'allianzBonusMalus',
+              'allianzLithium', 'nuova4r', 'infortuniCircolazione', 'catastrofiNaturaliImpresa'
+            ]));
+      }
+
+      function isValidReferralPerson(data) {
+        let parent = data.referrerCode;
+        return data.keys().hasOnly(['fiscalCode', 'firstName', 'lastName', 'phone', 'email', 'isReferrer', 'referrerCode', 'updatedAt', 'tracking', 'manualProductIds']) &&
+          isPersonCode(fiscalCode) && data.fiscalCode == fiscalCode &&
+          data.firstName is string && data.firstName.size() > 0 && data.firstName.size() <= 99 &&
+          data.lastName is string && data.lastName.size() > 0 && data.lastName.size() <= 99 &&
+          data.phone is string && data.phone.size() <= 40 &&
+          data.email is string && data.email.size() <= 150 &&
+          data.isReferrer is bool && data.updatedAt == request.time && isValidManualProducts(data) &&
+          (!('tracking' in data) || (parent != '' && isValidReferralTracking(data.tracking))) &&
+          ((parent == '' && data.isReferrer) ||
+            (isPersonCode(parent) && parent != fiscalCode &&
+              getAfter(/databases/$(database)/documents/referral_people/$(parent)).data.isReferrer == true));
+      }
+
+      allow get, list: if hasReferralAccess();
+      allow create: if hasReferralAccess() && isValidReferralPerson(request.resource.data);
+      allow update: if hasReferralAccess() && isValidReferralPerson(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isReferrer', 'referrerCode', 'updatedAt', 'tracking', 'manualProductIds']) &&
+        (!('tracking' in resource.data) || 'tracking' in request.resource.data) &&
+        (!('manualProductIds' in resource.data) || 'manualProductIds' in request.resource.data) &&
+        (!resource.data.isReferrer || request.resource.data.isReferrer) &&
+        (resource.data.referrerCode == '' || request.resource.data.referrerCode == resource.data.referrerCode);
     }
 
     match /import_runs/{runId} {

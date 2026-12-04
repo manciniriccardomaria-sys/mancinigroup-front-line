@@ -126,6 +126,86 @@ function reset() {
 }
 const proposal = () => ({ id: 'riccardo_deal-1', customer, categoryId: 'smeg', proposalLabel: 'SMEG', proposalDate: getItalyDate(), sourceCode: '098', sourceName: 'MANCINI RICCARDO MARIA' });
 
+const referralModel = await loadModule('src/referralModel.ts');
+function referralSample(day, firstName) {
+  const code = `DMORFR90A${String(day).padStart(2, '0')}Z000`;
+  return { fiscalCode: code + referralModel.fiscalCodeCheckCharacter(code), firstName, lastName: 'Esempio', phone: '', email: '' };
+}
+
+test('Referral is enabled for Riccardo collaboratore only', () => {
+  assert.equal(referralModel.hasReferralAccess(riccardoEmail), true);
+  for (const email of [marinaEmail, nicoleEmail, rossellaEmail, valeriaEmail, angelaEmail, 'manciniriccardomaria@gmail.com', null]) {
+    assert.equal(referralModel.hasReferralAccess(email), false);
+  }
+});
+
+test('other employees can still save a standard proposal but cannot attach a referral', async () => {
+  reset();
+  globalThis.negotiationUser = { uid: 'marina', email: marinaEmail };
+  const input = {
+    ...proposal(), id: 'marina_deal-1', sourceCode: '005', sourceName: 'BARTOLI MARINA ANGELA',
+  };
+  await assert.rejects(service.saveNegotiation({ ...input, referrer: referralSample(1, 'Anna') }), /non autorizzato/);
+  assert.deepEqual(globalThis.negotiationStore, {});
+  await service.saveNegotiation(input);
+  assert.equal(globalThis.negotiationStore['negotiation_test_deals/marina_deal-1'].referrerCode, undefined);
+});
+
+test('Promotion saves the proposal, counter and referral in one transaction', async () => {
+  reset();
+  const referrer = referralSample(1, 'Anna');
+  const input = { ...proposal(), referrer };
+  globalThis.failNegotiationCommit = true;
+  await assert.rejects(service.savePromotionActivity(input), /simulated offline failure/);
+  assert.deepEqual(globalThis.negotiationStore, {});
+
+  globalThis.failNegotiationCommit = false;
+  await service.savePromotionActivity(input);
+  await service.savePromotionActivity(input);
+  const store = globalThis.negotiationStore;
+  assert.equal(store['negotiation_test_deals/riccardo_deal-1'].referrerCode, referrer.fiscalCode);
+  assert.equal(store[`daily_reports/riccardo_${getItalyDate()}`].values.smeg, 1);
+  assert.equal(store[`referral_people/${referrer.fiscalCode}`].isReferrer, true);
+  assert.deepEqual(store[`referral_people/${customer.fiscalCode}`].tracking, {
+    productId: 'smeg', contactStatus: 'da_contattare', outcome: 'open',
+  });
+});
+
+test('Promotion reuses a referrer and preserves the existing consultation on subsequent proposals', async () => {
+  reset();
+  const referrer = referralSample(1, 'Anna');
+  const secondReferee = referralSample(2, 'Bruno');
+  const anotherReferrer = referralSample(3, 'Carla');
+  await service.savePromotionActivity({ ...proposal(), referrer });
+  const store = globalThis.negotiationStore;
+  const mainReferee = store[`referral_people/${customer.fiscalCode}`];
+  mainReferee.tracking.contactStatus = 'contattato';
+  mainReferee.tracking.outcome = 'ok';
+
+  await service.savePromotionActivity({ ...proposal(), id: 'riccardo_deal-2', referrer, categoryId: 'prevUltraCasa' });
+  await service.savePromotionActivity({
+    ...proposal(), id: 'riccardo_deal-3', referrer, customer: { ...secondReferee, birthDate: '1990-01-02' },
+  });
+  await assert.rejects(service.savePromotionActivity({ ...proposal(), id: 'riccardo_deal-4', referrer: anotherReferrer }), /già segnalato/);
+  assert.equal(store[`referral_people/${secondReferee.fiscalCode}`].referrerCode, referrer.fiscalCode);
+  assert.equal(store[`referral_people/${customer.fiscalCode}`].tracking.outcome, 'ok');
+  assert.equal(store[`referral_people/${anotherReferrer.fiscalCode}`], undefined);
+  assert.equal(store['negotiation_test_deals/riccardo_deal-4'], undefined);
+  assert.equal(store[`daily_reports/riccardo_${getItalyDate()}`].values.smeg, 2);
+});
+
+test('a count-only Promotion activity can register a referral and be retried without incrementing twice', async () => {
+  reset();
+  const referrer = referralSample(1, 'Anna');
+  const input = { ...proposal(), referrer, categoryId: 'recensioni', sourceCode: '', sourceName: '' };
+  await service.savePromotionActivity(input);
+  await service.savePromotionActivity(input);
+  const store = globalThis.negotiationStore;
+  assert.equal(store[`daily_reports/riccardo_${getItalyDate()}`].values.recensioni, 1);
+  assert.equal(store[`referral_people/${customer.fiscalCode}`].referrerCode, referrer.fiscalCode);
+  assert.equal(store['negotiation_test_deals/riccardo_deal-1'], undefined);
+});
+
 test('saving updates Riccardo’s operational report atomically and is idempotent on retry', async () => {
   reset();
   globalThis.negotiationStore['daily_reports/riccardo_' + getItalyDate()] = { values: { smeg: 4, incassi: 3 } };

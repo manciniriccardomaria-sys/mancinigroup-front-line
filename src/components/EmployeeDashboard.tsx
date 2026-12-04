@@ -28,6 +28,7 @@ import {
   ClipboardList,
   Handshake,
   History,
+  Network,
   Target,
   AlertTriangle,
   RefreshCw
@@ -48,6 +49,9 @@ import { adjustDetailedReportCount } from '../negotiations';
 import PilotDailyReport from './PilotDailyReport';
 import PilotWinbackSummary from './PilotWinbackSummary';
 import BrandLogo from './BrandLogo';
+import ReferralPanel from './ReferralPanel';
+import { referralStore } from '../referrals';
+import { hasReferralAccess } from '../referralModel';
 import { PILOT_REPORT_CATEGORIES, PILOT_RETIRED_CATEGORIES, pilotActivityLabel } from '../pilotReportCatalog';
 import type { WinbackCalendarGroup } from '../winbackCalendar';
 
@@ -62,7 +66,9 @@ export default function EmployeeDashboard() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [error, setError] = useState('');
   const [today, setToday] = useState(() => getItalyDate());
-  const [selectedView, setSelectedView] = useState<'calendar' | 'report' | 'negotiations'>('report');
+  const [selectedView, setSelectedView] = useState<'calendar' | 'report' | 'negotiations' | 'referral'>('report');
+  const [selectedReferrer, setSelectedReferrer] = useState('');
+  const [savedReferrer, setSavedReferrer] = useState('');
   const [initialWinbackGroup, setInitialWinbackGroup] = useState<WinbackCalendarGroup>();
   const [proposalCategory, setProposalCategory] = useState<ReportCategory | null>(null);
   const [showReportHistory, setShowReportHistory] = useState(false);
@@ -79,6 +85,7 @@ export default function EmployeeDashboard() {
   } = useReportCategories();
   const employee = getAuthorizedEmployee(auth.currentUser?.email);
   const negotiationsEnabled = hasNegotiationsAccess(auth.currentUser?.email);
+  const referralsEnabled = hasReferralAccess(auth.currentUser?.email);
   const categories = useMemo(() => negotiationsEnabled
     ? PILOT_REPORT_CATEGORIES.map(category => ({ ...category, label: pilotActivityLabel(category) }))
     : storedCategories, [negotiationsEnabled, storedCategories]);
@@ -362,7 +369,7 @@ export default function EmployeeDashboard() {
           </div>
         )}
 
-        <div className={`grid grid-cols-1 ${negotiationsEnabled ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} bg-white border border-slate-200 rounded-lg w-full sm:w-fit ${negotiationsEnabled ? 'mb-2 p-0.5' : 'mb-4 p-1'}`}>
+        <div className={`grid grid-cols-1 ${negotiationsEnabled ? (referralsEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3') : 'sm:grid-cols-2'} bg-white border border-slate-200 rounded-lg w-full sm:w-fit ${negotiationsEnabled ? 'mb-2 p-0.5' : 'mb-4 p-1'}`}>
           <button
             type="button"
             onClick={() => setSelectedView('report')}
@@ -405,6 +412,11 @@ export default function EmployeeDashboard() {
               <Handshake size={17} />Trattative
             </button>
           )}
+          {referralsEnabled && <button type="button" aria-current={selectedView === 'referral' ? 'page' : undefined}
+            onClick={() => { if (selectedView !== 'referral') { setSelectedReferrer(''); setSelectedView('referral'); } }}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-bold ${selectedView === 'referral' ? 'bg-[#003781] text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
+            <Network size={17} />Referral
+          </button>}
         </div>
 
         {selectedView === 'calendar' && <EmployeeCallCalendar
@@ -412,6 +424,7 @@ export default function EmployeeDashboard() {
           initialWinbackGroup={initialWinbackGroup}
         />}
         {negotiationsEnabled && selectedView === 'negotiations' && <NegotiationsTab />}
+        {referralsEnabled && selectedView === 'referral' && <ReferralPanel store={referralStore} initialSelection={selectedReferrer} />}
 
         {selectedView === 'report' && (
           <section className={negotiationsEnabled ? 'space-y-2' : 'space-y-3'}>
@@ -512,7 +525,13 @@ export default function EmployeeDashboard() {
               </section>
             ) : negotiationsEnabled ? (
               <PilotDailyReport report={report} saving={saving} proposalOpen={Boolean(proposalCategory)} onAdjust={updateCount}
-                onProposal={category => setProposalCategory({ ...category, label: pilotActivityLabel(category) })} />
+                referralsEnabled={referralsEnabled}
+                onProposal={category => { setSavedReferrer(''); setProposalCategory({ ...category, label: pilotActivityLabel(category) }); }}
+                onOpenSavedReferral={referralsEnabled && savedReferrer ? () => {
+                  setSelectedReferrer(savedReferrer);
+                  setSavedReferrer('');
+                  setSelectedView('referral');
+                } : undefined} />
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
                 {sections.map(section => (
@@ -584,7 +603,8 @@ export default function EmployeeDashboard() {
           </section>
         )}
       </main>
-      {negotiationsEnabled && proposalCategory && <ProposalDialog category={proposalCategory} onClose={() => setProposalCategory(null)} />}
+      {negotiationsEnabled && proposalCategory && <ProposalDialog category={proposalCategory} referralsEnabled={referralsEnabled}
+        onClose={() => setProposalCategory(null)} onSavedReferral={setSavedReferrer} />}
     </div>
   );
 }

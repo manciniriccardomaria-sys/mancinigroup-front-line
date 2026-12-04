@@ -7,7 +7,9 @@ import { DAILY_REPORTS_COLLECTION, getAuthorizedEmployee, getReportCategoryValue
 import { getItalyDate } from './lib/utils';
 import { SOURCE_DIRECTORY } from './sourceDirectory';
 import { CUSTOMER_REGISTRY_COLLECTION } from './customerRegistryModel';
-import { PILOT_REPORT_CATEGORIES } from './pilotReportCatalog';
+import { PILOT_PROMOTION_CATEGORIES, PILOT_REPORT_CATEGORIES } from './pilotReportCatalog';
+import { hasReferralAccess, promotionReferralCommand, type ReferralIdentity } from './referralModel';
+import { planReferralTransaction, writeReferralPeople } from './referralPersistence';
 import {
   customerMatchFromRecord, hasNegotiationsAccess, isCalendarDate, isCustomerActivityCategory, isProposalCategory, isValidFiscalCode, isValidVatNumber,
   MOTOR_PROPOSAL_CATEGORY_ID, NEGOTIATIONS_COLLECTION, NEGOTIATION_CUSTOMERS_COLLECTION, normalizeFiscalCode, normalizeVehiclePlate,
@@ -79,7 +81,19 @@ type CustomerActivityInput = {
   proposalDate: string;
   sourceCode: string;
   sourceName: string;
+  referrer?: ReferralIdentity;
 };
+
+export async function savePromotionActivity(input: CustomerActivityInput & MotorQuoteDetails): Promise<void> {
+  if (!PILOT_PROMOTION_CATEGORIES.some(category => category.id === input.categoryId)) {
+    throw new Error('Seleziona un’attività di Promozione.');
+  }
+  if (input.proposalDate !== getItalyDate()) throw new Error('È cambiata la giornata. Riapri la scheda cliente per aggiornare la data.');
+  if (input.categoryId === 'vitarivConsegna') return saveVitarivDelivery(input);
+  if (isProposalCategory(input.categoryId)) return saveNegotiation(input);
+  if (!input.referrer) return adjustDetailedReportCount(input.categoryId, 1);
+  await savePromotionReferralCount(input, input.referrer);
+}
 
 export async function saveNegotiation(input: CustomerActivityInput & MotorQuoteDetails): Promise<void> {
   if (!isProposalCategory(input.categoryId)) throw new Error('Questa attività non prevede una proposta.');
@@ -127,6 +141,10 @@ async function saveCustomerActivity(input: CustomerActivityInput, delivery: bool
   if (!employee.sourceCodes.includes(input.sourceCode) || !SOURCE_DIRECTORY.some(source => source.code === input.sourceCode && source.name === input.sourceName)) {
     throw new Error('Seleziona una fonte assegnata al tuo account.');
   }
+  if (input.referrer && !hasReferralAccess(user.email)) throw new Error('Accesso a Referral non autorizzato.');
+  const referralCommand = input.referrer
+    ? promotionReferralCommand(input.referrer, requirePersonalReferralCustomer(customer), input.categoryId)
+    : undefined;
   const dealRef = doc(db, delivery ? VITARIV_DELIVERIES_COLLECTION : NEGOTIATIONS_COLLECTION, input.id);
   const reportRef = doc(db, DAILY_REPORTS_COLLECTION, `${user.uid}_${today}`);
   const identifier = customer.identifierKind === 'company' ? customer.vatNumber : customer.fiscalCode;
@@ -138,8 +156,11 @@ async function saveCustomerActivity(input: CustomerActivityInput, delivery: bool
     if (existingDeal.exists()) return;
     const reportSnapshot = await transaction.get(reportRef);
     const report = reportSnapshot.exists() ? reportSnapshot.data() as Partial<DailyReport> : {};
+    const referral = referralCommand && await planReferralTransaction(transaction, referralCommand, true);
+    if (referral) writeReferralPeople(transaction, referral.writes);
     transaction.set(dealRef, {
       ...customer,
+      ...(referral && { referrerCode: referral.referrer.fiscalCode }),
       ownerUid: user.uid,
       ownerName: employee.name,
       sourceCode: input.sourceCode,
@@ -160,6 +181,42 @@ async function saveCustomerActivity(input: CustomerActivityInput, delivery: bool
         ...(report.values || {}),
         [input.categoryId]: getReportCategoryValue(report, input.categoryId) + 1,
       },
+    }, { merge: true });
+  });
+}
+
+function requirePersonalReferralCustomer(customer: CustomerDetails) {
+  if (customer.identifierKind === 'company') throw new Error('Per collegare un referral, seleziona un cliente con codice fiscale personale.');
+  return customer;
+}
+
+async function savePromotionReferralCount(input: CustomerActivityInput, referrer: ReferralIdentity): Promise<void> {
+  const { user, employee } = requireNegotiationsUser();
+  if (!hasReferralAccess(user.email)) throw new Error('Accesso a Referral non autorizzato.');
+  const customer = requirePersonalReferralCustomer(input.customer);
+  const today = input.proposalDate;
+  const marker = doc(db, 'promotion_referral_counts', input.id);
+  const reportRef = doc(db, DAILY_REPORTS_COLLECTION, `${user.uid}_${today}`);
+  const fiscalCode = normalizeFiscalCode(customer.fiscalCode);
+  await runTransaction(db, async transaction => {
+    if ((await transaction.get(marker)).exists()) return;
+    const reportSnapshot = await transaction.get(reportRef);
+    const report = reportSnapshot.exists() ? reportSnapshot.data() as Partial<DailyReport> : {};
+    const referral = await planReferralTransaction(transaction, promotionReferralCommand(referrer, customer, input.categoryId), true);
+    writeReferralPeople(transaction, referral.writes);
+    transaction.set(marker, {
+      ownerUid: user.uid,
+      categoryId: input.categoryId,
+      activityDate: today,
+      fiscalCode,
+      referrerCode: referral.referrer.fiscalCode,
+      createdAt: serverTimestamp(),
+    });
+    transaction.set(reportRef, {
+      userId: user.uid,
+      userName: employee.name,
+      date: today,
+      values: { ...(report.values || {}), [input.categoryId]: getReportCategoryValue(report, input.categoryId) + 1 },
     }, { merge: true });
   });
 }
