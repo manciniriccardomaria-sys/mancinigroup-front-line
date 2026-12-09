@@ -88,6 +88,7 @@ export const AUTHORIZED_EMPLOYEES: readonly AuthorizedEmployee[] = [
     name: 'Isabella Cappelluti',
     email: 'isabella.cappelluti@gmail.com',
     sourceCodes: ['057', '022'],
+    negotiationsEnabled: true,
   },
   {
     name: 'Nicoletta Cecchini',

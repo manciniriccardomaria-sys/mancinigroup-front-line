@@ -15,6 +15,7 @@ const riccardoEmail = 'manciniriccardo9@gmail.com';
 const rossellaEmail = 'rossellamancinigroup@gmail.com';
 const valeriaEmail = 'valeriamancinigroup@gmail.com';
 const angelaEmail = 's.angelamancinigroup@gmail.com';
+const isabellaEmail = 'isabella.cappelluti@gmail.com';
 
 test('the enabled employees have negotiations access', () => {
   assert.equal(model.hasNegotiationsAccess(` ${marinaEmail.toUpperCase()} `), true);
@@ -23,7 +24,8 @@ test('the enabled employees have negotiations access', () => {
   assert.equal(model.hasNegotiationsAccess(rossellaEmail), true);
   assert.equal(model.hasNegotiationsAccess(valeriaEmail), true);
   assert.equal(model.hasNegotiationsAccess(angelaEmail), true);
-  for (const email of ['manciniriccardomaria@gmail.com', 'isabella.cappelluti@gmail.com', null, '']) assert.equal(model.hasNegotiationsAccess(email), false);
+  assert.equal(model.hasNegotiationsAccess(isabellaEmail), true);
+  for (const email of ['manciniriccardomaria@gmail.com', null, '']) assert.equal(model.hasNegotiationsAccess(email), false);
   for (const category of ['prevMotorTerzi', 'prevRetailTerzi', 'incassi', 'emissMotorSe', 'scegliAllianzConsegna', 'vitarivConsegna', 'winbackMag25', 'unknown']) assert.equal(model.isProposalCategory(category), false);
 });
 
@@ -387,11 +389,12 @@ test('Nicoletta records negotiations for source 017 in her existing daily report
   await assert.rejects(service.saveNegotiation({ ...input, sourceCode: '005', sourceName: 'BARTOLI MARINA ANGELA' }), /fonte assegnata/);
 });
 
-test('Valeria, Rossella and Angela can save to their assigned sources using their existing reports', async () => {
+test('Valeria, Rossella, Angela and Isabella can save to their assigned sources using their existing reports', async () => {
   for (const { uid, email, ownerName, sourceName, sourceCodes } of [
     { uid: 'valeria', email: valeriaEmail, ownerName: 'Maria Valeria Bellapianta', sourceName: 'BELLAPIANTA MARIA VALERIA', sourceCodes: ['008'] },
     { uid: 'rossella', email: rossellaEmail, ownerName: 'Rosa Ruggieri', sourceName: 'RUGGIERI ROSA', sourceCodes: ['003', '045'] },
     { uid: 'angela', email: angelaEmail, ownerName: 'Angela Sforza', sourceName: 'SFORZA ANGELA', sourceCodes: ['028', '082', '038'] },
+    { uid: 'isabella', email: isabellaEmail, ownerName: 'Isabella Cappelluti', sourceName: 'CAPPELLUTI ISABELLA', sourceCodes: ['057', '022'] },
   ]) {
     reset();
     globalThis.negotiationUser = { uid, email };
