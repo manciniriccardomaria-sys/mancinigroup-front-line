@@ -1,7 +1,7 @@
 import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
-import { defineString } from 'firebase-functions/params';
+import { defineSecret, defineString } from 'firebase-functions/params';
 import { onRequest } from 'firebase-functions/v2/https';
 import { authorizeSwitch } from './authorize-switch.js';
 
@@ -10,8 +10,7 @@ const energiaOrigin = 'https://energia.mancinigroup.org';
 const frontlineSigner = defineString('APP_SWITCH_FRONTLINE_SIGNER');
 const energiaSigner = defineString('APP_SWITCH_ENERGIA_SIGNER');
 const runtimeAccount = defineString('APP_SWITCH_RUNTIME_ACCOUNT');
-// Explicitly enroll shared profiles, in addition to the authorizations in each app.
-const allowedEmails = defineString('APP_SWITCH_ALLOWED_EMAILS');
+const linkSecret = defineSecret('APP_SWITCH_LINK_SECRET');
 
 let apps;
 function firebaseApps() {
@@ -44,6 +43,7 @@ export const exchangeAppSession = onRequest({
   serviceAccount: runtimeAccount,
   invoker: 'public',
   maxInstances: 2,
+  secrets: [linkSecret],
 }, async (req, res) => {
   const origin = req.get('origin');
   if (origin !== frontlineOrigin && origin !== energiaOrigin) {
@@ -55,7 +55,7 @@ export const exchangeAppSession = onRequest({
   res.set('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') {
     res.set('Access-Control-Allow-Methods', 'POST');
-    res.set('Access-Control-Allow-Headers', 'Authorization');
+    res.set('Access-Control-Allow-Headers', 'Authorization, X-App-Switch-Receipt, X-App-Switch-Challenge');
     res.sendStatus(204);
     return;
   }
@@ -79,14 +79,16 @@ export const exchangeAppSession = onRequest({
       destinationAuth: getAuth(destination),
       energiaIsSource,
       getEnergiaProfile: async (uid) => (await getFirestore(energia).doc(`appAccess/${uid}`).get()).data(),
-      allowedEmails: allowedEmails.value(),
       token,
+      secret: linkSecret.value(),
+      receipt: req.get('x-app-switch-receipt'),
+      challenge: req.get('x-app-switch-challenge'),
     });
     if (!result) {
       res.sendStatus(403);
       return;
     }
-    res.status(result.code ? 403 : 200).json(result);
+    res.status(result.challenge ? 409 : 200).json(result);
   } catch (error) {
     if (authDenials.has(error?.code)) {
       res.sendStatus(403);

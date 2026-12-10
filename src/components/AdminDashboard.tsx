@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type MouseEventHandler } from 'react';
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore';
 import {
   endOfMonth, endOfWeek, format, parseISO, startOfMonth, startOfWeek,
@@ -9,6 +9,7 @@ import {
   LayoutDashboard, List, LogOut, PhoneCall, Target, UserCheck, Users,
 } from 'lucide-react';
 import { auth, db } from '../firebase';
+import { otherAppUrl } from '../lib/useAppSwitch';
 import { DAILY_REPORTS_COLLECTION, getAuthorizedAgent, getReportCategoryValue, type DailyReport, type UserProfile } from '../constants';
 import { getItalyDate } from '../lib/utils';
 import { downloadCSV, escapeCSVCell } from '../lib/csv';
@@ -38,7 +39,7 @@ const reportAreaById = new Map(PILOT_REPORT_SECTIONS.flatMap(section =>
   section.categories.flatMap(category => (category.proposalOptions ?? [category]).map(item => [item.id, section.title] as const))
 ));
 
-export default function AdminDashboard() {
+export default function AdminDashboard({ onAppSwitch }: { onAppSwitch: MouseEventHandler<HTMLAnchorElement> }) {
   const [tab, setTab] = useState<Tab>('analisi');
   const [reportView, setReportView] = useState<'winback' | 'catalog'>('winback');
   const [timeRange, setTimeRange] = useState<TimeRange>('day');
@@ -161,6 +162,9 @@ export default function AdminDashboard() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 ref={heading} tabIndex={-1}>{selectedEmployee?.name ?? page.title}</h1>
             {selectedEmployee && <button className="admin-button" onClick={() => openPage('analisi')}>Torna ad Analisi</button>}
+            <a href={otherAppUrl} onClick={onAppSwitch} className="admin-button inline-flex items-center gap-2">
+              <ArrowUpRight size={16} aria-hidden="true" /> Passa a Energia
+            </a>
           </div>
         </header>
         {tab === 'analisi' && (

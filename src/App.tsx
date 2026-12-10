@@ -18,7 +18,7 @@ import { useAppSwitch } from './lib/useAppSwitch';
 import { AlertTriangle, Loader2, LogOut, RefreshCw } from 'lucide-react';
 
 export default function App() {
-  const { openOtherApp, switching, switchError } = useAppSwitch(auth);
+  const { openOtherApp, switching, switchError, switchNotice } = useAppSwitch(auth);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -139,6 +139,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       {switchError && <p role="alert" className="bg-amber-50 px-4 py-2 text-center text-sm text-amber-900">{switchError}</p>}
+      {switchNotice && <p role="status" className="bg-blue-50 px-4 py-2 text-center text-sm text-blue-900">{switchNotice}</p>}
       <Router>
         <Routes>
           <Route 
@@ -150,7 +151,7 @@ export default function App() {
             path="/" 
             element={
               <ProtectedRoute user={user} profile={profile}>
-                {profile?.role === 'admin' ? <AdminDashboard /> : <EmployeeDashboard onAppSwitch={openOtherApp} />}
+                {profile?.role === 'admin' ? <AdminDashboard onAppSwitch={openOtherApp} /> : <EmployeeDashboard onAppSwitch={openOtherApp} />}
               </ProtectedRoute>
             } 
           />

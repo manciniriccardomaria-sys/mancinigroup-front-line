@@ -1,3 +1,5 @@
+import access from '../functions/frontline-access.json';
+
 export type CategoryId = string;
 export const DAILY_REPORTS_COLLECTION = 'daily_reports';
 
@@ -66,68 +68,8 @@ export interface AuthorizedEmployee {
   canHelpOtherSources?: boolean;
 }
 
-export const AUTHORIZED_EMPLOYEES: readonly AuthorizedEmployee[] = [
-  {
-    name: 'Riccardo collaboratore',
-    email: 'manciniriccardo9@gmail.com',
-    sourceCodes: ['098'],
-    negotiationsEnabled: true,
-    negotiationNotesEnabled: true,
-    referralsEnabled: true,
-    referralTypographyEnabled: true,
-    canHelpOtherSources: false,
-  },
-  {
-    name: 'Marina Bartoli',
-    email: 'b.marinamancinigroup@gmail.com',
-    sourceCodes: ['005', '043'],
-    negotiationsEnabled: true,
-    defaultNegotiationSourceCode: '005',
-  },
-  {
-    name: 'Isabella Cappelluti',
-    email: 'isabella.cappelluti@gmail.com',
-    sourceCodes: ['057', '022'],
-    negotiationsEnabled: true,
-  },
-  {
-    name: 'Nicoletta Cecchini',
-    email: 'nicolemancinigroup@gmail.com',
-    sourceCodes: ['017'],
-    negotiationsEnabled: true,
-  },
-  {
-    name: 'Rosa Ruggieri',
-    email: 'rossellamancinigroup@gmail.com',
-    sourceCodes: ['003', '045'],
-    negotiationsEnabled: true,
-    defaultNegotiationSourceCode: '003',
-  },
-  {
-    name: 'Angela Sforza',
-    email: 's.angelamancinigroup@gmail.com',
-    sourceCodes: ['028', '082', '038'],
-    negotiationsEnabled: true,
-  },
-  {
-    name: 'Maria Valeria Bellapianta',
-    email: 'valeriamancinigroup@gmail.com',
-    sourceCodes: ['008'],
-    negotiationsEnabled: true,
-  },
-  {
-    name: 'Gaetano Calo',
-    email: 'gaetanocalo73@gmail.com',
-    sourceCodes: ['032', '013'],
-    canHelpOtherSources: false,
-  },
-] as const;
-
-export const AUTHORIZED_AGENTS = [
-  { name: 'Riccardo', email: 'manciniriccardomaria@gmail.com' },
-  { name: 'Pasquale', email: 'pasqualemancini62@gmail.com' },
-  { name: 'Davide', email: 'davidedalianipoli@gmail.com' },
-] as const;
+export const AUTHORIZED_EMPLOYEES: readonly AuthorizedEmployee[] = access.employees;
+export const AUTHORIZED_AGENTS = access.admins;
 
 function normalizeEmail(email: string | null | undefined) {
   return email?.trim().toLowerCase();

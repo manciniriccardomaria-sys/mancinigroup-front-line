@@ -1,6 +1,5 @@
 import type { MouseEventHandler } from 'react';
-import { reload, sendEmailVerification } from 'firebase/auth';
-import { appSwitchPilotEmail, otherAppUrl } from '../lib/useAppSwitch';
+import { otherAppUrl } from '../lib/useAppSwitch';
 import React, { useEffect, useMemo, useState } from 'react';
 import { format, parseISO, subDays } from 'date-fns';
 import { it } from 'date-fns/locale';
@@ -60,29 +59,6 @@ import { PILOT_REPORT_CATEGORIES, PILOT_RETIRED_CATEGORIES, pilotActivityLabel }
 import type { WinbackCalendarGroup } from '../winbackCalendar';
 
 export default function EmployeeDashboard({ onAppSwitch }: { onAppSwitch: MouseEventHandler<HTMLAnchorElement> }) {
-  const [verificationStatus, setVerificationStatus] = useState('');
-  const [sendingVerification, setSendingVerification] = useState(false);
-  const switchUser = auth.currentUser;
-  const showAppSwitch = switchUser?.email?.toLowerCase() === appSwitchPilotEmail;
-
-  async function verifySwitchEmail() {
-    if (!switchUser || !showAppSwitch || sendingVerification) return;
-    setSendingVerification(true);
-    try {
-      await reload(switchUser);
-      if (switchUser.emailVerified) {
-        setVerificationStatus('Email verificata. Puoi passare a Energia.');
-      } else {
-        await sendEmailVerification(switchUser);
-        setVerificationStatus('Email di verifica inviata. Apri il link ricevuto, poi premi Passa a Energia.');
-      }
-    } catch {
-      setVerificationStatus('Non è stato possibile inviare la verifica. Riprova tra poco.');
-    } finally {
-      setSendingVerification(false);
-    }
-  }
-
   const [report, setReport] = useState<DailyReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -380,16 +356,14 @@ export default function EmployeeDashboard({ onAppSwitch }: { onAppSwitch: MouseE
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {showAppSwitch && (
-              <a
-                href={otherAppUrl}
-                onClick={onAppSwitch}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium hover:bg-white/10"
-              >
-                <ArrowUpRight size={16} aria-hidden="true" />
-                <span><span className="sr-only sm:not-sr-only">Passa a </span>Energia</span>
-              </a>
-            )}
+            <a
+              href={otherAppUrl}
+              onClick={onAppSwitch}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium hover:bg-white/10"
+            >
+              <ArrowUpRight size={16} aria-hidden="true" />
+              <span><span className="sr-only sm:not-sr-only">Passa a </span>Energia</span>
+            </a>
             <button
               onClick={() => auth.signOut()}
               className="p-2 hover:bg-white/10 rounded-lg transition-colors"
@@ -402,21 +376,6 @@ export default function EmployeeDashboard({ onAppSwitch }: { onAppSwitch: MouseE
       </header>
 
       <main className={`max-w-7xl mx-auto px-4 ${negotiationsEnabled ? 'mt-2' : 'mt-4'}`}>
-        {showAppSwitch && (!switchUser?.emailVerified || verificationStatus) && (
-          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-900">
-            <p role="status">{verificationStatus || 'Verifica l’email per accedere automaticamente a Energia.'}</p>
-            {!switchUser?.emailVerified && (
-              <button
-                type="button"
-                onClick={() => void verifySwitchEmail()}
-                disabled={sendingVerification}
-                className="rounded-md border border-blue-300 bg-white px-3 py-1 font-semibold disabled:opacity-60"
-              >
-                {sendingVerification ? 'Invio…' : 'Verifica email'}
-              </button>
-            )}
-          </div>
-        )}
         {error && (
           <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-lg text-sm">
             {error} Le modifiche al report potrebbero non essere salvate finché Firestore non torna disponibile.
