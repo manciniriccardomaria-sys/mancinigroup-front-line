@@ -14,9 +14,11 @@ import Login from './components/Login';
 import EmployeeDashboard from './components/EmployeeDashboard';
 import AdminDashboard from './components/AdminDashboard';
 import ErrorBoundary from './components/ErrorBoundary';
+import { useAppSwitch } from './lib/useAppSwitch';
 import { AlertTriangle, Loader2, LogOut, RefreshCw } from 'lucide-react';
 
 export default function App() {
+  const { openOtherApp, switching, switchError } = useAppSwitch(auth);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -95,11 +97,11 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  if (loading) {
+  if (loading || switching) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-slate-50">
         <Loader2 className="w-12 h-12 text-[#003781] animate-spin" />
-        <p className="mt-4 text-slate-600 font-medium">Caricamento ManciniGroup...</p>
+        <p className="mt-4 text-slate-600 font-medium">{switching ? 'Accesso a Frontline…' : 'Caricamento ManciniGroup...'}</p>
       </div>
     );
   }
@@ -136,6 +138,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+      {switchError && <p role="alert" className="bg-amber-50 px-4 py-2 text-center text-sm text-amber-900">{switchError}</p>}
       <Router>
         <Routes>
           <Route 
@@ -147,7 +150,7 @@ export default function App() {
             path="/" 
             element={
               <ProtectedRoute user={user} profile={profile}>
-                {profile?.role === 'admin' ? <AdminDashboard /> : <EmployeeDashboard />}
+                {profile?.role === 'admin' ? <AdminDashboard /> : <EmployeeDashboard onAppSwitch={openOtherApp} />}
               </ProtectedRoute>
             } 
           />
