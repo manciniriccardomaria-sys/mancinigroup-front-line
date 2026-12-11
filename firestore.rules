@@ -646,6 +646,20 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    match /employee_portfolio/{recordId} {
+      allow get, list: if isAdmin() || (isAuthenticated() &&
+        request.auth.token.get('email', '') == 'rossellamancinigroup@gmail.com' &&
+        resource.data.sourceCode in ['003', '045']);
+      allow create, update: if isAdmin() &&
+        request.resource.data.keys().hasOnly([
+          'id', 'clientName', 'sourceCode', 'phone', 'policyCount', 'policyBucket', 'starLevel',
+          'landline', 'email', 'investmentProducts', 'secondStarUnlocked'
+        ]) &&
+        request.resource.data.id == recordId &&
+        request.resource.data.sourceCode in ['003', '045'];
+      allow delete: if isAdmin();
+    }
+
     match /customer_clusters/{recordId} {
       allow get, list: if isAdmin();
       allow create, update: if isAdmin() &&

@@ -27,6 +27,7 @@ import {
   Plus, 
   Minus, 
   Calendar, 
+  BriefcaseBusiness,
   CalendarDays,
   ClipboardList,
   Handshake,
@@ -53,6 +54,7 @@ import PilotDailyReport from './PilotDailyReport';
 import PilotWinbackSummary from './PilotWinbackSummary';
 import BrandLogo from './BrandLogo';
 import ReferralPanel from './ReferralPanel';
+import EmployeePortfolio from './EmployeePortfolio';
 import { referralStore } from '../referrals';
 import { hasReferralAccess } from '../referralModel';
 import { PILOT_REPORT_CATEGORIES, PILOT_RETIRED_CATEGORIES, pilotActivityLabel } from '../pilotReportCatalog';
@@ -69,7 +71,7 @@ export default function EmployeeDashboard({ onAppSwitch }: { onAppSwitch: MouseE
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [error, setError] = useState('');
   const [today, setToday] = useState(() => getItalyDate());
-  const [selectedView, setSelectedView] = useState<'calendar' | 'report' | 'negotiations' | 'referral'>('report');
+  const [selectedView, setSelectedView] = useState<'calendar' | 'report' | 'negotiations' | 'referral' | 'portfolio'>('report');
   const [selectedReferrer, setSelectedReferrer] = useState('');
   const [savedReferrer, setSavedReferrer] = useState('');
   const [initialWinbackGroup, setInitialWinbackGroup] = useState<WinbackCalendarGroup>();
@@ -382,7 +384,7 @@ export default function EmployeeDashboard({ onAppSwitch }: { onAppSwitch: MouseE
           </div>
         )}
 
-        <div className={`employee-tab-bar grid grid-cols-1 ${negotiationsEnabled ? (referralsEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3') : 'sm:grid-cols-2'} bg-white border border-slate-200 rounded-lg w-full sm:w-fit ${negotiationsEnabled ? 'mb-2 p-0.5' : 'mb-4 p-1'}`}>
+        <div className={`employee-tab-bar grid grid-cols-1 ${negotiationsEnabled ? ((referralsEnabled || employee?.portfolioEnabled) ? 'sm:grid-cols-4' : 'sm:grid-cols-3') : 'sm:grid-cols-2'} bg-white border border-slate-200 rounded-lg w-full sm:w-fit ${negotiationsEnabled ? 'mb-2 p-0.5' : 'mb-4 p-1'}`}>
           <button
             type="button"
             onClick={() => setSelectedView('report')}
@@ -425,6 +427,13 @@ export default function EmployeeDashboard({ onAppSwitch }: { onAppSwitch: MouseE
               <Handshake size={17} />Trattative
             </button>
           )}
+          {employee?.portfolioEnabled && (
+            <button type="button" aria-current={selectedView === 'portfolio' ? 'page' : undefined}
+              onClick={() => setSelectedView('portfolio')}
+              className={`flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-bold ${selectedView === 'portfolio' ? 'bg-[#003781] text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
+              <BriefcaseBusiness size={17} />Portafoglio
+            </button>
+          )}
           {referralsEnabled && <button type="button" aria-current={selectedView === 'referral' ? 'page' : undefined}
             onClick={() => { if (selectedView !== 'referral') { setSelectedReferrer(''); setSelectedView('referral'); } }}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-bold ${selectedView === 'referral' ? 'bg-[#003781] text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
@@ -438,6 +447,8 @@ export default function EmployeeDashboard({ onAppSwitch }: { onAppSwitch: MouseE
         />}
         {negotiationsEnabled && selectedView === 'negotiations' && <NegotiationsTab notesEnabled={employee?.negotiationNotesEnabled} />}
         {referralsEnabled && selectedView === 'referral' && <ReferralPanel store={referralStore} initialSelection={selectedReferrer} />}
+
+        {employee?.portfolioEnabled && selectedView === 'portfolio' && <EmployeePortfolio sourceCodes={employee.sourceCodes} />}
 
         {selectedView === 'report' && (
           <section className={negotiationsEnabled ? 'space-y-2' : 'space-y-3'}>

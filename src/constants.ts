@@ -63,6 +63,7 @@ export interface AuthorizedEmployee {
   negotiationsEnabled?: boolean;
   negotiationNotesEnabled?: boolean;
   referralsEnabled?: boolean;
+  portfolioEnabled?: boolean;
   referralTypographyEnabled?: boolean;
   defaultNegotiationSourceCode?: string;
   canHelpOtherSources?: boolean;

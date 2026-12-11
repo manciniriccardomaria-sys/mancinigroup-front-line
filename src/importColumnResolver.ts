@@ -52,6 +52,11 @@ export const CUSTOMER_CLUSTER_HEADER_COLUMNS = [
   { field: 'policyCount', label: 'Numero polizze', header: 'N. Pol. Tot. Cl', required: true },
   { field: 'annualPremium', label: 'Premi annuali', header: 'Premi Annui Cl', required: true },
   { field: 'agencyCommissions', label: 'Provvigioni', header: 'Prv Tot. Cl', required: true },
+  { field: 'landline', label: 'Telefono fisso', header: 'Tel. Residenza', required: false },
+  { field: 'email', label: 'Email', header: 'Email', required: false },
+  { field: 'coverages', label: 'Coperture cliente', header: 'Cop. Cl', required: false },
+  { field: 'fiscalCode', label: 'Codice fiscale / P.IVA', header: 'Cod.Fiscale / P.IVA', required: false },
+  { field: 'clientStatus', label: 'Stato cliente', header: 'St. Cl', required: false },
 ] as const satisfies readonly ImportColumnDefinition<string>[];
 
 export const WIDE_EXPIRATION_HEADER_COLUMNS = [

@@ -4,6 +4,7 @@ import {
   collection,
   doc,
   getDocs,
+  runTransaction,
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
@@ -16,6 +17,7 @@ import {
   getExactHeaderMatchCount,
   resolveExactHeaderColumns,
 } from './importColumnResolver';
+import { normalizeTaxIdentifier } from './customerRegistryModel';
 import { SOURCE_DIRECTORY } from './sourceDirectory';
 
 export type CustomerClusterBucket = '1' | '2' | '3' | '4' | '5' | '>5';
@@ -43,6 +45,21 @@ export type CustomerClusterRecord = {
   createdAt?: unknown;
 };
 
+export const EMPLOYEE_PORTFOLIO_COLLECTION = 'employee_portfolio';
+
+export type EmployeePortfolioRecord = Pick<CustomerClusterRecord,
+  'id' | 'clientName' | 'sourceCode' | 'phone' | 'policyCount' | 'policyBucket' | 'starLevel'
+> & {
+  landline?: string;
+  email?: string;
+  investmentProducts?: string[];
+  secondStarUnlocked?: boolean;
+};
+
+const portfolioSources = new Set(
+  AUTHORIZED_EMPLOYEES.filter(employee => employee.portfolioEnabled).flatMap(employee => employee.sourceCodes),
+);
+
 export type ParsedCustomerClusterImport = {
   fileName: string;
   sheetName: string;
@@ -50,6 +67,8 @@ export type ParsedCustomerClusterImport = {
   skippedRows: number;
   duplicateRows: number;
   records: CustomerClusterRecord[];
+  portfolioRecords: EmployeePortfolioRecord[];
+  portfolioWithdrawals: string[];
   columnMappings?: ImportColumnMapping[];
   mappingWarnings?: string[];
 };
@@ -106,6 +125,9 @@ export async function parseCustomerClusterWorkbook(
   }
 
   const recordsById = new Map<string, CustomerClusterRecord>();
+  const portfolioCandidates = new Map<string, EmployeePortfolioRecord>();
+  const ambiguousPortfolioIds = new Set<string>();
+  const portfolioWithdrawals = new Set<string>();
   let skippedRows = 0;
   let duplicateRows = 0;
 
@@ -123,6 +145,21 @@ export async function parseCustomerClusterWorkbook(
 
     if (recordsById.has(record.id)) duplicateRows += 1;
     recordsById.set(record.id, record);
+
+    const columns = columnResolution.columns;
+    if (!columns.fiscalCode) continue;
+    const cell = worksheet.getCell(rowNumber, columnToNumber(columns.fiscalCode));
+    const taxId = normalizeTaxIdentifier(typeof cell.value === 'number' ? cell.value : cell.text);
+    if (!/^(?:[A-Z0-9]{16}|[0-9]{11})$/.test(taxId)) continue;
+
+    const inScope = portfolioSources.has(record.sourceCode);
+    const status = columns.clientStatus && getCellText(worksheet, rowNumber, columns.clientStatus).toUpperCase();
+    if (status === 'C' || (status === 'E' && !inScope)) portfolioWithdrawals.add(taxId);
+    if (!inScope || (columns.clientStatus && status !== 'E')) continue;
+
+    if (portfolioCandidates.has(taxId)) ambiguousPortfolioIds.add(taxId);
+    portfolioCandidates.set(taxId, buildEmployeePortfolioRecord(worksheet, rowNumber, columns, record));
+
   }
 
   return {
@@ -132,6 +169,9 @@ export async function parseCustomerClusterWorkbook(
     skippedRows,
     duplicateRows,
     records: [...recordsById.values()],
+    portfolioWithdrawals: await Promise.all([...portfolioWithdrawals].filter(taxId => !portfolioCandidates.has(taxId)).map(portfolioId)),
+    portfolioRecords: await Promise.all([...portfolioCandidates].filter(([taxId]) => !ambiguousPortfolioIds.has(taxId))
+      .map(async ([taxId, record]) => ({ ...record, id: await portfolioId(taxId) }))),
     columnMappings: columnResolution.mappings,
     mappingWarnings: columnResolution.warnings,
   };
@@ -191,6 +231,7 @@ export async function importCustomerClusters(
   }
 
   await commitBatch();
+  await updateEmployeePortfolio(parsed.portfolioRecords, parsed.portfolioWithdrawals);
 
   const result: CustomerClusterImportResult = {
     created,
@@ -316,6 +357,67 @@ function buildCustomerClusterRecord(
     ...baseRecord,
     sourceFingerprint: stableHash(JSON.stringify(baseRecord)),
   };
+}
+
+function buildEmployeePortfolioRecord(
+  worksheet: WorksheetLike,
+  rowNumber: number,
+  columns: CustomerClusterColumns,
+  record: CustomerClusterRecord,
+): EmployeePortfolioRecord {
+  const { id, clientName, sourceCode, phone, policyCount, policyBucket, starLevel } = record;
+  return {
+    id, clientName, sourceCode, phone, policyCount, policyBucket, starLevel,
+    ...(columns.landline && { landline: getCellPhone(worksheet, rowNumber, columns.landline) }),
+    ...(columns.email && { email: getCellText(worksheet, rowNumber, columns.email) }),
+    ...(columns.coverages && {
+      investmentProducts: getInvestmentProducts(getCellText(worksheet, rowNumber, columns.coverages)),
+    }),
+  };
+}
+
+const investmentProductNames = [
+  'Nuovi Orizzonti',
+  'Allianz Hybrid',
+  'Allianz Hybrid Plan',
+  'Allianz Active4Life Multifund',
+];
+
+function getInvestmentProducts(coverages: string): string[] {
+  const products = new Set(coverages.split(/\s+-\s*/).map(normalizeText));
+  return investmentProductNames.filter(name => products.has(normalizeText(name)));
+}
+
+async function portfolioId(taxId: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`frontline-portfolio|${taxId}`));
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function updateEmployeePortfolio(records: EmployeePortfolioRecord[], withdrawals: string[]): Promise<void> {
+  const deactivated = new Set(withdrawals);
+  const existing = withdrawals.length ? await getDocs(collection(db, EMPLOYEE_PORTFOLIO_COLLECTION)) : undefined;
+  const removals = existing?.docs.filter(snapshot => deactivated.has(snapshot.id)).map(snapshot => snapshot.ref) ?? [];
+  const operations = [...records.map(record => ({
+    ref: doc(db, EMPLOYEE_PORTFOLIO_COLLECTION, record.id),
+    record,
+  })), ...removals.map(ref => ({ ref, record: undefined }))];
+  const transactionSize = 100;
+  for (let offset = 0; offset < operations.length; offset += transactionSize) {
+    const group = operations.slice(offset, offset + transactionSize);
+    await runTransaction(db, async transaction => {
+      const current = await Promise.all(group.map(({ ref }) => transaction.get(ref)));
+      group.forEach(({ ref, record }, index) => {
+        if (!record) {
+          transaction.delete(ref);
+          return;
+        }
+        const previous = current[index].data() as EmployeePortfolioRecord | undefined;
+        const secondStarUnlocked = previous?.secondStarUnlocked === true ||
+          (previous?.sourceCode === record.sourceCode && previous.starLevel === 1 && record.starLevel >= 2);
+        transaction.set(ref, { ...record, secondStarUnlocked }, { merge: true });
+      });
+    });
+  }
 }
 
 function getCellText(

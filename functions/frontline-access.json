@@ -47,7 +47,8 @@
         "045"
       ],
       "negotiationsEnabled": true,
-      "defaultNegotiationSourceCode": "003"
+      "defaultNegotiationSourceCode": "003",
+      "portfolioEnabled": true
     },
     {
       "name": "Angela Sforza",
